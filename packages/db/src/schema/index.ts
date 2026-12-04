@@ -1,5 +1,8 @@
 export { chatSlackRegistrations } from "./chat_slack_registrations.js";
 export { companies } from "./companies.js";
+export { companyProfiles } from "./company_profiles.js";
+export { departments, departmentMembers } from "./departments.js";
+export { employees } from "./employees.js";
 export { companyLogos } from "./company_logos.js";
 export { companyTransferRuns } from "./company_transfer_runs.js";
 export { companyOnboardingSeeds } from "./company_onboarding_seeds.js";

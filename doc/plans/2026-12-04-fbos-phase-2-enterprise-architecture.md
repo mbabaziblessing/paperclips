@@ -1,6 +1,7 @@
 # FBOS Phase 2 — Enterprise organisational architecture
 
-**Status:** plan, not implemented. Nothing in this document is operational yet.
+**Status:** stage S1 (schema foundations and bootstrap) is implemented; S2–S6
+are still planned.
 **Baseline:** `master` after PR #1 (`fbos-transformation`) and PR #2
 (`fbos-navigation-structure`).
 **Scope:** audit of the current implementation, the data and permission
@@ -58,16 +59,13 @@ docs.
 - **No persisted executive seat.** Seat occupancy is inferred from agent title
   or `metadata.fbosExecutiveRole` on the client.
 
-### 1.4 Bootstrap is not reproducible
+### 1.4 Bootstrap was not reproducible (fixed in S1)
 
 The Phase 1 holding company and founder account were created by hand through the
-API. The current database volume contains **0 companies, 0 agents, 0 issues, 0
-approvals** and a single implicit `local-board` instance admin. Any environment
-recreated from the compose stack starts empty, and nothing in the repository
-recreates the group structure.
-
-Phase 2 therefore needs a **documented, idempotent bootstrap** rather than a
-manual sequence. That is stage S1 exit work, not an afterthought.
+API, so a recreated environment started empty. S1 adds `pnpm fbos:bootstrap`
+(`scripts/fbos-bootstrap.ts`), which recreates the group structure idempotently:
+a second run creates nothing. The plan's audit found the volume at 0 companies;
+the bootstrap is now the documented way to restore it.
 
 ### 1.5 Constraints the plan must respect
 
@@ -404,19 +402,23 @@ until the earlier one passes its checks.
 - [x] Identify schema changes, dependencies and constraints.
 - [x] Record open decisions for the founder (§9).
 
-### S1 — Schema foundations and bootstrap
+### S1 — Schema foundations and bootstrap (implemented)
 
 Deliverables:
 
-- `company_profiles`, `departments`, `department_members`, `employees` tables +
-  shared types/validators + exports.
-- `ensureCompanyProfile` service helper (lazy, idempotent).
-- Idempotent bootstrap command (`pnpm fbos:bootstrap`): ensures the holding
+- [x] `company_profiles`, `departments`, `department_members`, `employees`
+  tables (`migration 0505`) + shared constants and the group definition in
+  `packages/shared/src/fbos-corporate.ts`.
+- [x] Profile rows are ensured lazily by the bootstrap instead of a separate
+  `ensureCompanyProfile` helper: a company without a profile is treated as a
+  plain subsidiary until the bootstrap runs.
+- [x] Idempotent bootstrap command (`pnpm fbos:bootstrap`): ensures the holding
   company, the four subsidiaries (empty, no invented data), the six executive
-  seats as **paused** agents with `metadata.fbosExecutiveRole`, an executive
-  department per company, and founder membership + `instance_admin`. Re-runnable
-  without duplicating rows.
-- Unit tests for slug/uniqueness/idempotency.
+  seats as **paused** agents with `metadata.fbosExecutiveRole`, the seeded
+  departments per company, and founder membership + `instance_admin`. Re-runnable
+  without duplicating rows; `--dry-run` prints the plan.
+- [x] Unit tests for slug/uniqueness/idempotency planning
+  (`packages/shared/src/fbos-corporate.test.ts`).
 
 Exit criteria: migrations apply on a fresh database and on the current volume;
 bootstrap runs twice with the same result; `pnpm -r typecheck` passes.
@@ -566,3 +568,8 @@ as a pass.
    memberships?
 5. **Employees without logins.** Confirm that HR records exist independently of
    user accounts (recommended) before S1 ships the `employees` table.
+
+S1 resolves 1, 3 and 5: prefixes `FUT`/`BFH`/`PMU`/`BPY`/`FBC` and the
+Operations/Finance/Technology/Marketing/People taxonomy are implemented, and
+`employees.user_id` is optional. Decisions 2 (thresholds) and 4 (group-wide
+read) are still open for S3 and S2 respectively.
