@@ -11,6 +11,7 @@ import {
   CircleCheckBig,
   FolderKanban,
   ListChecks,
+  RefreshCw,
   ShieldCheck,
   Users,
   Wallet,
@@ -37,19 +38,26 @@ import { Button } from "@/components/ui/button";
 import { cn, formatCents } from "../lib/utils";
 import { timeAgo } from "../lib/timeAgo";
 import { FBOS_PARENT_COMPANY } from "../lib/fbos";
+import {
+  partialNote,
+  sumAvailable,
+  summarizeAvailability,
+  type Availability,
+  type MaybeNumber,
+  type SourceState,
+} from "../lib/data-availability";
 
 const ACTIVE_PROJECT_STATUSES = new Set(["planned", "in_progress"]);
 
 interface CompanyRollup {
   company: Company;
   summary: DashboardSummary | null;
+  summaryError: boolean;
   projects: Project[];
+  projectsError: boolean;
   memberCount: number | null;
   approvals: Approval[];
-}
-
-function sumBy<T>(rows: T[], pick: (row: T) => number): number {
-  return rows.reduce((total, row) => total + pick(row), 0);
+  approvalsError: boolean;
 }
 
 function mergeRunActivity(rollups: CompanyRollup[]): DashboardSummary["runActivity"] {
@@ -88,6 +96,23 @@ function companyStatusTone(status: Company["status"]): "default" | "secondary" |
   if (status === "active") return "default";
   if (status === "paused") return "secondary";
   return "outline";
+}
+
+/** A real figure, or an explicit placeholder — never a fabricated zero. */
+function metricValue(value: MaybeNumber, availability: Availability): string | number {
+  if (value !== null) return value;
+  return availability === "loading" ? "…" : "—";
+}
+
+function availabilityDescription(
+  availability: Availability,
+  loaded: number,
+  total: number,
+  normal: string,
+): string {
+  if (availability === "loading") return "Loading…";
+  if (availability === "unavailable") return "Unavailable — retry";
+  return partialNote(availability, loaded, total) ?? normal;
 }
 
 export function CommandCentre() {
@@ -141,55 +166,75 @@ export function CommandCentre() {
     })),
   });
 
+  // Per-source availability. A source is "unavailable" only when no company
+  // answered, and "partial" when some did — a distinction the UI must keep.
+  const toStates = (queries: Array<{ isLoading: boolean; isError: boolean; data: unknown }>): SourceState[] =>
+    queries.map((query) => ({
+      isLoading: query.isLoading,
+      isError: query.isError,
+      hasData: query.data !== undefined,
+    }));
+  const summaryAvailability = summarizeAvailability(toStates(summaryQueries));
+  const projectAvailability = summarizeAvailability(toStates(projectQueries));
+  const memberAvailability = summarizeAvailability(toStates(memberQueries));
+  const approvalAvailability = summarizeAvailability(toStates(approvalQueries));
+  const activityAvailability = summarizeAvailability(toStates(activityQueries));
+
   const rollups: CompanyRollup[] = companies.map((company, index) => ({
-        company,
-        summary: summaryQueries[index]?.data ?? null,
-        projects: projectQueries[index]?.data ?? [],
-        memberCount: memberQueries[index]?.data
-          ? memberQueries[index]!.data!.members.filter((member) => member.status === "active").length
-          : null,
-        approvals: approvalQueries[index]?.data ?? [],
-      }));
+    company,
+    summary: summaryQueries[index]?.data ?? null,
+    summaryError: summaryQueries[index]?.isError ?? false,
+    projects: projectQueries[index]?.data ?? [],
+    projectsError: projectQueries[index]?.isError ?? false,
+    memberCount: memberQueries[index]?.data
+      ? memberQueries[index]!.data!.members.filter((member) => member.status === "active").length
+      : null,
+    approvals: approvalQueries[index]?.data ?? [],
+    approvalsError: approvalQueries[index]?.isError ?? false,
+  }));
+
+  const loadedSummaries = rollups.flatMap((rollup) => (rollup.summary ? [rollup.summary] : []));
+  const loadedProjectRollups = rollups.filter((_, index) => projectQueries[index]?.data !== undefined);
+  const loadedMemberCounts = rollups.flatMap((rollup) => (rollup.memberCount !== null ? [rollup.memberCount] : []));
 
   const totals = (() => {
-    const summaries = rollups.map((rollup) => rollup.summary).filter((summary): summary is DashboardSummary => !!summary);
-    const projects = rollups.flatMap((rollup) => rollup.projects);
-    const activeProjects = projects.filter((project) => ACTIVE_PROJECT_STATUSES.has(project.status)).length;
-    const memberCounts = rollups.map((rollup) => rollup.memberCount).filter((count): count is number => count !== null);
-    const spendCents = sumBy(summaries, (summary) => summary.costs.monthSpendCents);
-    const budgetCents = sumBy(summaries, (summary) => summary.costs.monthBudgetCents);
+    const projects = loadedProjectRollups.flatMap((rollup) => rollup.projects);
+    const activeProjects = projectAvailability === "ready" || projectAvailability === "partial"
+      ? projects.filter((project) => ACTIVE_PROJECT_STATUSES.has(project.status)).length
+      : null;
+    const spendCents = sumAvailable(loadedSummaries, (summary) => summary.costs.monthSpendCents);
+    const budgetCents = sumAvailable(loadedSummaries, (summary) => summary.costs.monthBudgetCents);
     return {
       companies: companies.length,
       activeProjects,
-      openTasks: sumBy(summaries, (summary) => summary.tasks.open),
-      completedTasks: sumBy(summaries, (summary) => summary.tasks.done),
-      activeAgents: sumBy(summaries, (summary) => summary.agents.active + summary.agents.running),
-      people: memberCounts.length > 0 ? sumBy(memberCounts, (count) => count) : null,
-      pendingApprovals: sumBy(summaries, (summary) => summary.pendingApprovals),
+      openTasks: sumAvailable(loadedSummaries, (summary) => summary.tasks.open),
+      completedTasks: sumAvailable(loadedSummaries, (summary) => summary.tasks.done),
+      activeAgents: sumAvailable(loadedSummaries, (summary) => summary.agents.active + summary.agents.running),
+      people: sumAvailable(loadedMemberCounts, (count) => count),
+      pendingApprovals: sumAvailable(loadedSummaries, (summary) => summary.pendingApprovals),
       spendCents,
       budgetCents,
-      utilisation: budgetCents > 0 ? Math.round((spendCents / budgetCents) * 100) : null,
-      blockedTasks: sumBy(summaries, (summary) => summary.tasks.blocked),
-      failedAgents: sumBy(summaries, (summary) => summary.agents.error),
-      activeIncidents: sumBy(summaries, (summary) => summary.budgets.activeIncidents),
+      utilisation: spendCents !== null && budgetCents !== null && budgetCents > 0
+        ? Math.round((spendCents / budgetCents) * 100)
+        : null,
+      blockedTasks: sumAvailable(loadedSummaries, (summary) => summary.tasks.blocked),
+      failedAgents: sumAvailable(loadedSummaries, (summary) => summary.agents.error),
+      activeIncidents: sumAvailable(loadedSummaries, (summary) => summary.budgets.activeIncidents),
     };
   })();
 
   const taskSegments = (() => {
     const open = totals.openTasks;
-    const inProgress = sumBy(
-      rollups.map((rollup) => rollup.summary).filter((summary): summary is DashboardSummary => !!summary),
-      (summary) => summary.tasks.inProgress,
-    );
+    const inProgress = sumAvailable(loadedSummaries, (summary) => summary.tasks.inProgress);
     const blocked = totals.blockedTasks;
     const done = totals.completedTasks;
-    const all = open + inProgress + blocked + done;
+    const all = (open ?? 0) + (inProgress ?? 0) + (blocked ?? 0) + (done ?? 0);
     return [
       { key: "open", label: "Open", value: open, className: "bg-chart-1" },
       { key: "inProgress", label: "In progress", value: inProgress, className: "bg-chart-2" },
       { key: "blocked", label: "Blocked", value: blocked, className: "bg-chart-4" },
       { key: "done", label: "Completed", value: done, className: "bg-chart-3" },
-    ].map((segment) => ({ ...segment, percent: all > 0 ? (segment.value / all) * 100 : 0 }));
+    ].map((segment) => ({ ...segment, percent: all > 0 && segment.value !== null ? (segment.value / all) * 100 : 0 }));
   })();
 
   const pendingApprovals = rollups
@@ -199,7 +244,28 @@ export function CommandCentre() {
 
   const activity = mergeActivity(activityQueries.map((query) => query.data));
   const runActivity = mergeRunActivity(rollups);
-  const summaryLoading = companyIds.length > 0 && summaryQueries.some((query) => query.isLoading);
+  const summaryLoading = summaryAvailability === "loading";
+  const summaryUnavailable = summaryAvailability === "unavailable";
+
+  const degradedSources = [
+    { label: "company summaries", availability: summaryAvailability },
+    { label: "projects", availability: projectAvailability },
+    { label: "members", availability: memberAvailability },
+    { label: "approvals", availability: approvalAvailability },
+    { label: "activity", availability: activityAvailability },
+  ].filter((source) => source.availability === "partial" || source.availability === "unavailable");
+
+  const retryFailed = () => {
+    for (const query of [
+      ...summaryQueries,
+      ...projectQueries,
+      ...memberQueries,
+      ...approvalQueries,
+      ...activityQueries,
+    ]) {
+      if (query.isError) void query.refetch();
+    }
+  };
 
   if (loading) return <PageSkeleton variant="dashboard" />;
   if (error) {
@@ -229,7 +295,7 @@ export function CommandCentre() {
       <FbosPageHeader
         eyebrow={`${FBOS_PARENT_COMPANY} · Group Command Centre`}
         title={selectedCompany ? `Executive overview — ${selectedCompany.name}` : "Executive overview"}
-        description="Live group position across every company you can access. Figures come from the platform database; nothing on this page is simulated."
+        description="Live group position across every company you can access. Figures come from the platform database; nothing on this page is simulated. Spend figures cover AI platform and agent usage only — they are not corporate accounting."
         actions={
           <>
             <Button variant="outline" size="sm" asChild>
@@ -246,37 +312,99 @@ export function CommandCentre() {
         }
       />
 
+      {degradedSources.length > 0 ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-col gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-foreground sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>
+              Some figures are incomplete:{" "}
+              {degradedSources
+                .map((source) => `${source.label} ${source.availability === "unavailable" ? "unavailable" : "partly unavailable"}`)
+                .join(", ")}
+              . Values marked “—” are unknown, not zero.
+            </span>
+          </p>
+          <Button variant="outline" size="sm" onClick={retryFailed} className="shrink-0">
+            <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+            Retry failed
+          </Button>
+        </div>
+      ) : null}
+
       <section aria-label="Group key figures" className="grid grid-cols-2 gap-2 xl:grid-cols-4">
         <MetricCard appearance="card" icon={Building2} value={totals.companies} label="Companies" description="Subsidiaries you can access" to="/companies" />
-        <MetricCard appearance="card" icon={FolderKanban} value={totals.activeProjects} label="Active projects" description="Planned or in progress" to="/projects" />
-        <MetricCard appearance="card" icon={ListChecks} value={totals.openTasks} label="Open tasks" description="Not yet completed" to="/issues" />
-        <MetricCard appearance="card" icon={CircleCheckBig} value={totals.completedTasks} label="Completed tasks" description="All time" to="/issues" />
-        <MetricCard appearance="card" icon={Bot} value={totals.activeAgents} label="Active AI agents" description="Active or running" to="/agents/all" />
+        <MetricCard
+          appearance="card"
+          icon={FolderKanban}
+          value={metricValue(totals.activeProjects, projectAvailability)}
+          label="Active projects"
+          description={availabilityDescription(projectAvailability, loadedProjectRollups.length, companies.length, "Planned or in progress")}
+          to="/projects"
+        />
+        <MetricCard
+          appearance="card"
+          icon={ListChecks}
+          value={metricValue(totals.openTasks, summaryAvailability)}
+          label="Open tasks"
+          description={availabilityDescription(summaryAvailability, loadedSummaries.length, companies.length, "Not yet completed")}
+          to="/issues"
+        />
+        <MetricCard
+          appearance="card"
+          icon={CircleCheckBig}
+          value={metricValue(totals.completedTasks, summaryAvailability)}
+          label="Completed tasks"
+          description={availabilityDescription(summaryAvailability, loadedSummaries.length, companies.length, "All time")}
+          to="/issues"
+        />
+        <MetricCard
+          appearance="card"
+          icon={Bot}
+          value={metricValue(totals.activeAgents, summaryAvailability)}
+          label="Active AI agents"
+          description={availabilityDescription(summaryAvailability, loadedSummaries.length, companies.length, "Active or running")}
+          to="/agents/all"
+        />
         <MetricCard
           appearance="card"
           icon={Users}
-          value={totals.people ?? "—"}
+          value={metricValue(totals.people, memberAvailability)}
           label="People"
-          description={totals.people === null ? "Not readable for your role" : "Active human members"}
+          description={
+            memberAvailability === "unavailable"
+              ? "Not readable for your role"
+              : availabilityDescription(memberAvailability, loadedMemberCounts.length, companies.length, "Active human members")
+          }
           to="/company/settings/members"
         />
-        <MetricCard appearance="card" icon={ShieldCheck} value={totals.pendingApprovals} label="Pending approvals" description="Awaiting a decision" to="/approvals/pending" />
+        <MetricCard
+          appearance="card"
+          icon={ShieldCheck}
+          value={metricValue(totals.pendingApprovals, summaryAvailability)}
+          label="Pending approvals"
+          description={availabilityDescription(summaryAvailability, loadedSummaries.length, companies.length, "Awaiting a decision")}
+          to="/approvals/pending"
+        />
         <MetricCard
           appearance="card"
           icon={Wallet}
-          value={`${formatCents(totals.spendCents)}`}
-          label="Monthly AI spend"
+          value={totals.spendCents !== null ? formatCents(totals.spendCents) : metricValue(null, summaryAvailability)}
+          label="AI platform spend (month)"
           description={
-            totals.budgetCents > 0
-              ? `of ${formatCents(totals.budgetCents)} budget${totals.utilisation !== null ? ` · ${totals.utilisation}%` : ""}`
-              : "No monthly budget set"
+            totals.budgetCents !== null && totals.budgetCents > 0
+              ? `of ${formatCents(totals.budgetCents)} AI platform budget${totals.utilisation !== null ? ` · ${totals.utilisation}%` : ""}`
+              : availabilityDescription(summaryAvailability, loadedSummaries.length, companies.length, "No monthly AI budget set")
           }
           to="/costs"
         />
       </section>
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
+        <Card className="min-w-0 lg:col-span-2">
           <div className="flex items-center justify-between px-6">
             <div>
               <h2 className="text-sm font-semibold text-foreground">Subsidiary performance</h2>
@@ -287,23 +415,25 @@ export function CommandCentre() {
             </Link>
           </div>
           <div className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-3xl text-sm">
+            <table className="w-full text-sm">
               <thead>
                 <tr className="border-y border-border text-left text-xs uppercase tracking-wider text-muted-foreground">
                   <th className="px-6 py-2 font-medium">Company</th>
-                  <th className="px-3 py-2 font-medium">Status</th>
-                  <th className="px-3 py-2 text-right font-medium">AI agents</th>
+                  <th className="hidden px-3 py-2 font-medium sm:table-cell">Status</th>
+                  <th className="hidden px-3 py-2 text-right font-medium md:table-cell">AI agents</th>
                   <th className="px-3 py-2 text-right font-medium">Open tasks</th>
-                  <th className="px-3 py-2 text-right font-medium">Approvals</th>
-                  <th className="px-3 py-2 text-right font-medium">Spend / budget</th>
-                  <th className="px-6 py-2" />
+                  <th className="hidden px-3 py-2 text-right font-medium lg:table-cell">Approvals</th>
+                  <th className="px-3 py-2 text-right font-medium">AI spend / budget</th>
+                  <th className="hidden px-6 py-2 sm:table-cell" />
                 </tr>
               </thead>
               <tbody>
-                {rollups.map(({ company, summary, projects, approvals }) => {
-                  const spend = summary?.costs.monthSpendCents ?? 0;
-                  const budget = summary?.costs.monthBudgetCents ?? 0;
-                  const utilisation = budget > 0 ? Math.min(100, Math.round((spend / budget) * 100)) : null;
+                {rollups.map(({ company, summary, projects, projectsError, approvals, approvalsError }) => {
+                  const spend = summary?.costs.monthSpendCents ?? null;
+                  const budget = summary?.costs.monthBudgetCents ?? null;
+                  const utilisation = spend !== null && budget !== null && budget > 0
+                    ? Math.min(100, Math.round((spend / budget) * 100))
+                    : null;
                   return (
                     <tr key={company.id} className="border-b border-border/60 last:border-0">
                       <td className="px-6 py-3">
@@ -314,28 +444,38 @@ export function CommandCentre() {
                           {company.name}
                         </Link>
                         <p className="text-xs text-muted-foreground">
-                          {projects.length > 0 ? `${projects.length} project${projects.length === 1 ? "" : "s"}` : "No projects yet"}
+                          {projectsError
+                            ? "Projects unavailable"
+                            : projects.length > 0
+                              ? `${projects.length} project${projects.length === 1 ? "" : "s"}`
+                              : "No projects yet"}
                         </p>
                       </td>
-                      <td className="px-3 py-3">
+                      <td className="hidden px-3 py-3 sm:table-cell">
                         <Badge variant={companyStatusTone(company.status)}>{company.status}</Badge>
                       </td>
-                      <td className="px-3 py-3 text-right tabular-nums">{summary ? summary.agents.active + summary.agents.running : "—"}</td>
+                      <td className="hidden px-3 py-3 text-right tabular-nums md:table-cell">{summary ? summary.agents.active + summary.agents.running : "—"}</td>
                       <td className="px-3 py-3 text-right tabular-nums">{summary ? summary.tasks.open : "—"}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{approvals.length}</td>
+                      <td className="hidden px-3 py-3 text-right tabular-nums lg:table-cell">{approvalsError ? "—" : approvals.length}</td>
                       <td className="px-3 py-3 text-right">
-                        <span className="tabular-nums text-foreground">{formatCents(spend)}</span>
-                        <span className="text-xs text-muted-foreground"> / {budget > 0 ? formatCents(budget) : "no budget"}</span>
-                        {utilisation !== null ? (
-                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                            <div
-                              className={utilisation >= 100 ? "h-full bg-destructive" : "h-full bg-fbos-accent"}
-                              style={{ width: `${utilisation}%` }}
-                            />
-                          </div>
-                        ) : null}
+                        {spend !== null && budget !== null ? (
+                          <>
+                            <span className="tabular-nums text-foreground">{formatCents(spend)}</span>
+                            <span className="text-xs text-muted-foreground"> / {budget > 0 ? formatCents(budget) : "no budget"}</span>
+                            {utilisation !== null ? (
+                              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                                <div
+                                  className={utilisation >= 100 ? "h-full bg-destructive" : "h-full bg-fbos-accent"}
+                                  style={{ width: `${utilisation}%` }}
+                                />
+                              </div>
+                            ) : null}
+                          </>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
                       </td>
-                      <td className="px-6 py-3 text-right">
+                      <td className="hidden px-6 py-3 text-right sm:table-cell">
                         <Link
                           to={`/${company.issuePrefix}/command-centre`}
                           className="inline-flex items-center gap-1 text-xs font-medium text-fbos-accent hover:underline"
@@ -351,14 +491,18 @@ export function CommandCentre() {
           </div>
         </Card>
 
-        <Card className="px-6">
+        <Card className="min-w-0 px-6">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-foreground">Decisions requiring you</h2>
             <Link to="/approvals/pending" className="text-xs font-medium text-fbos-accent hover:underline">
               Open centre
             </Link>
           </div>
-          {pendingApprovals.length === 0 ? (
+          {approvalAvailability === "loading" ? (
+            <p className="mt-4 text-sm text-muted-foreground">Loading approvals…</p>
+          ) : approvalAvailability === "unavailable" ? (
+            <p className="mt-4 text-sm text-muted-foreground">Pending approvals are unavailable right now.</p>
+          ) : pendingApprovals.length === 0 ? (
             <p className="mt-4 text-sm text-muted-foreground">No pending approvals across the group.</p>
           ) : (
             <ul className="mt-3 space-y-3">
@@ -380,6 +524,11 @@ export function CommandCentre() {
               ))}
             </ul>
           )}
+          {approvalAvailability === "partial" ? (
+            <p className="mt-2 text-xs text-muted-foreground">
+              {partialNote(approvalAvailability, rollups.filter((rollup) => !rollup.approvalsError).length, rollups.length)}
+            </p>
+          ) : null}
 
           <div className="mt-5 border-t border-border pt-4">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Attention</h3>
@@ -394,54 +543,73 @@ export function CommandCentre() {
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <ChartCard title="AI workforce activity" subtitle="Agent runs over the last 14 days">
-          {summaryLoading ? <p className="text-xs text-muted-foreground">Loading run activity…</p> : <RunActivityChart activity={runActivity} />}
+          {summaryLoading ? (
+            <p className="text-xs text-muted-foreground">Loading run activity…</p>
+          ) : runActivity.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              {summaryUnavailable ? "Run activity is unavailable right now." : "No agent runs in the last 14 days."}
+            </p>
+          ) : (
+            <RunActivityChart activity={runActivity} />
+          )}
         </ChartCard>
 
         <ChartCard title="Task distribution" subtitle="Across every company you can access">
-          <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted" role="img" aria-label="Task distribution by status">
-            {taskSegments.map((segment) =>
-              segment.percent > 0 ? (
-                <div
-                  key={segment.key}
-                  className={segment.className}
-                  style={{ width: `${segment.percent}%` }}
-                  title={`${segment.label}: ${segment.value}`}
-                />
-              ) : null,
-            )}
-          </div>
-          <ul className="mt-3 space-y-1.5">
-            {taskSegments.map((segment) => (
-              <li key={segment.key} className="flex items-center justify-between text-sm">
-                <span className="flex items-center gap-2 text-muted-foreground">
-                  <span className={cn("size-2 rounded-full", segment.className)} />
-                  {segment.label}
-                </span>
-                <span className="tabular-nums text-foreground">{segment.value}</span>
-              </li>
-            ))}
-          </ul>
-          {totals.openTasks + totals.completedTasks === 0 ? (
-            <p className="mt-3 text-xs text-muted-foreground">No tasks have been created in the group yet.</p>
-          ) : null}
+          {summaryUnavailable ? (
+            <p className="text-xs text-muted-foreground">Task figures are unavailable right now.</p>
+          ) : (
+            <>
+              <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted" role="img" aria-label="Task distribution by status">
+                {taskSegments.map((segment) =>
+                  segment.percent > 0 ? (
+                    <div
+                      key={segment.key}
+                      className={segment.className}
+                      style={{ width: `${segment.percent}%` }}
+                      title={`${segment.label}: ${segment.value}`}
+                    />
+                  ) : null,
+                )}
+              </div>
+              <ul className="mt-3 space-y-1.5">
+                {taskSegments.map((segment) => (
+                  <li key={segment.key} className="flex items-center justify-between text-sm">
+                    <span className="flex items-center gap-2 text-muted-foreground">
+                      <span className={cn("size-2 rounded-full", segment.className)} />
+                      {segment.label}
+                    </span>
+                    <span className="tabular-nums text-foreground">{segment.value ?? "—"}</span>
+                  </li>
+                ))}
+              </ul>
+              {summaryLoading ? (
+                <p className="mt-3 text-xs text-muted-foreground">Loading task figures…</p>
+              ) : (totals.openTasks ?? 0) + (totals.completedTasks ?? 0) === 0 ? (
+                <p className="mt-3 text-xs text-muted-foreground">No tasks have been created in the group yet.</p>
+              ) : null}
+            </>
+          )}
         </ChartCard>
 
-        <ChartCard title="Budget versus spend" subtitle="Monthly platform budget by company">
-          {rollups.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No companies.</p>
+        <ChartCard title="Budget versus spend" subtitle="Monthly AI platform budget by company">
+          {summaryUnavailable ? (
+            <p className="text-xs text-muted-foreground">AI platform spend is unavailable right now.</p>
           ) : (
             <ul className="space-y-3">
               {rollups.slice(0, 6).map(({ company, summary }) => {
-                const spend = summary?.costs.monthSpendCents ?? 0;
-                const budget = summary?.costs.monthBudgetCents ?? 0;
-                const percent = budget > 0 ? Math.min(100, Math.round((spend / budget) * 100)) : 0;
+                const spend = summary?.costs.monthSpendCents ?? null;
+                const budget = summary?.costs.monthBudgetCents ?? null;
+                const percent = spend !== null && budget !== null && budget > 0
+                  ? Math.min(100, Math.round((spend / budget) * 100))
+                  : 0;
                 return (
                   <li key={company.id}>
                     <div className="flex items-center justify-between text-xs">
                       <span className="truncate font-medium text-foreground">{company.name}</span>
                       <span className="tabular-nums text-muted-foreground">
-                        {formatCents(spend)}
-                        {budget > 0 ? ` / ${formatCents(budget)}` : ""}
+                        {spend !== null
+                          ? `${formatCents(spend)}${budget !== null && budget > 0 ? ` / ${formatCents(budget)}` : ""}`
+                          : "—"}
                       </span>
                     </div>
                     <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-muted">
@@ -455,7 +623,7 @@ export function CommandCentre() {
         </ChartCard>
       </div>
 
-      <Card className="px-6">
+      <Card className="min-w-0 px-6">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-sm font-semibold text-foreground">Recent corporate activity</h2>
@@ -466,8 +634,19 @@ export function CommandCentre() {
           </Link>
         </div>
         <div className="mt-3">
-          {activity.length === 0 ? (
-            <p className="py-4 text-sm text-muted-foreground">No activity recorded yet.</p>
+          {activityAvailability === "loading" ? (
+            <p className="py-4 text-sm text-muted-foreground">Loading activity…</p>
+          ) : activityAvailability === "unavailable" ? (
+            <p className="py-4 text-sm text-muted-foreground">
+              Activity is unavailable right now.{" "}
+              <button type="button" onClick={retryFailed} className="font-medium text-fbos-accent hover:underline">
+                Retry
+              </button>
+            </p>
+          ) : activity.length === 0 ? (
+            <p className="py-4 text-sm text-muted-foreground">
+              {activityAvailability === "partial" ? "Activity is partly unavailable right now." : "No activity recorded yet."}
+            </p>
           ) : (
             <ActivityList
               events={activity}
@@ -490,7 +669,7 @@ function AttentionRow({
 }: {
   icon: typeof AlertTriangle;
   label: string;
-  value: number;
+  value: MaybeNumber;
   to: string;
 }) {
   return (
@@ -500,8 +679,8 @@ function AttentionRow({
           <Icon className="h-3.5 w-3.5" />
           {label}
         </span>
-        <span className={value > 0 ? "tabular-nums font-medium text-foreground" : "tabular-nums text-muted-foreground"}>
-          {value}
+        <span className={value !== null && value > 0 ? "tabular-nums font-medium text-foreground" : "tabular-nums text-muted-foreground"}>
+          {value ?? "—"}
         </span>
       </Link>
     </li>

@@ -106,6 +106,22 @@ export const FBOS_EXECUTIVE_COUNCIL: readonly FbosExecutiveRole[] = [
   },
 ] as const;
 
+/**
+ * The holding company that owns the central group executive office. Every
+ * other company in the group is a subsidiary whose agents stay company-scoped.
+ */
+export function isGroupCompany(company: { name: string }): boolean {
+  return company.name.trim().toLowerCase() === FBOS_PARENT_COMPANY.toLowerCase();
+}
+
+/** Split the accessible companies into the holding company and its subsidiaries. */
+export function partitionGroupCompanies<T extends { name: string }>(
+  companies: readonly T[],
+): { group: T | null; subsidiaries: T[] } {
+  const group = companies.find(isGroupCompany) ?? null;
+  return { group, subsidiaries: companies.filter((company) => !isGroupCompany(company)) };
+}
+
 /** The seat an agent occupies, if any. Declared metadata wins over title matching. */
 export function executiveRoleForAgent(agent: Agent): FbosExecutiveRole | null {
   const declared = agent.metadata?.fbosExecutiveRole;

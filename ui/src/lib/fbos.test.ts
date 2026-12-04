@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { Agent } from "@paperclipai/shared";
 import {
   FBOS_EXECUTIVE_COUNCIL,
+  FBOS_PARENT_COMPANY,
   agentRuntimeLabel,
   executiveCouncilCoverage,
   executiveRoleForAgent,
   findAgentForExecutiveRole,
+  isGroupCompany,
+  partitionGroupCompanies,
 } from "./fbos";
 
 function agent(overrides: Partial<Agent> & Pick<Agent, "name">): Agent {
@@ -59,6 +62,24 @@ describe("FBOS executive council", () => {
     ];
     expect(executiveCouncilCoverage(agents)).toEqual({ configured: 1, total: FBOS_EXECUTIVE_COUNCIL.length });
     expect(findAgentForExecutiveRole(agents, FBOS_EXECUTIVE_COUNCIL[1]!)?.name).toBe("Ari");
+  });
+
+  it("separates the holding company from its subsidiaries", () => {
+    const companies = [
+      { name: "Future Blessing Ltd" },
+      { name: "Future Logistics" },
+      { name: "Future Agro" },
+    ];
+    expect(isGroupCompany({ name: `  ${FBOS_PARENT_COMPANY}  ` })).toBe(true);
+    expect(isGroupCompany({ name: "Future Logistics" })).toBe(false);
+    expect(partitionGroupCompanies(companies)).toEqual({
+      group: { name: "Future Blessing Ltd" },
+      subsidiaries: [{ name: "Future Logistics" }, { name: "Future Agro" }],
+    });
+    expect(partitionGroupCompanies([{ name: "Future Logistics" }])).toEqual({
+      group: null,
+      subsidiaries: [{ name: "Future Logistics" }],
+    });
   });
 
   it("never claims an agent is working without evidence", () => {

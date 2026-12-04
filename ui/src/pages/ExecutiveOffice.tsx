@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Agent } from "@paperclipai/shared";
-import { Bot, CircleAlert, Plus, Send } from "lucide-react";
+import { Bot, Building2, CircleAlert, Network, Plus, Send } from "lucide-react";
 import { Link } from "@/lib/router";
 import { useCompany } from "../context/CompanyContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
@@ -29,9 +29,12 @@ import {
 } from "@/components/ui/dialog";
 import {
   FBOS_EXECUTIVE_COUNCIL,
+  FBOS_PARENT_COMPANY,
   agentRuntimeLabel,
   executiveCouncilCoverage,
   findAgentForExecutiveRole,
+  isGroupCompany,
+  partitionGroupCompanies,
   type FbosExecutiveRole,
 } from "../lib/fbos";
 import { timeAgo } from "../lib/timeAgo";
@@ -44,9 +47,11 @@ function agentStatusVariant(status: Agent["status"]): "default" | "secondary" | 
 }
 
 export function ExecutiveOffice() {
-  const { selectedCompanyId, selectedCompany, loading } = useCompany();
+  const { companies, selectedCompanyId, selectedCompany, loading } = useCompany();
   const { setBreadcrumbs } = useBreadcrumbs();
   const [assigning, setAssigning] = useState<{ role: FbosExecutiveRole; agent: Agent } | null>(null);
+  const { group, subsidiaries } = useMemo(() => partitionGroupCompanies(companies), [companies]);
+  const viewingGroupOffice = selectedCompany ? isGroupCompany(selectedCompany) : true;
 
   useEffect(() => {
     setBreadcrumbs([{ label: "Executive Office" }]);
@@ -83,12 +88,12 @@ export function ExecutiveOffice() {
   return (
     <div className="space-y-6">
       <FbosPageHeader
-        eyebrow="Central AI Executive Office"
-        title="Executive Council"
+        eyebrow={`Central Group Executive Office · ${group?.name ?? FBOS_PARENT_COMPANY}`}
+        title={viewingGroupOffice ? "Executive Council" : `Subsidiary AI team — ${selectedCompany?.name ?? "subsidiary"}`}
         description={
-          selectedCompany
-            ? `Executive seats for ${selectedCompany.name}. A seat is only shown as staffed when a real agent fills it; nothing here is simulated.`
-            : "Executive seats for the group. A seat is only shown as staffed when a real agent fills it."
+          viewingGroupOffice
+            ? "The group executive council belongs to the holding company. A seat is only shown as staffed when a real agent fills it; nothing here is simulated. Subsidiary agents remain scoped to their own company."
+            : `AI agents scoped to ${selectedCompany?.name ?? "this subsidiary"}. They never run outside their company; central executives coordinate them only through an explicit membership in that subsidiary.`
         }
         actions={
           <Button size="sm" variant="outline" asChild>
@@ -99,6 +104,54 @@ export function ExecutiveOffice() {
           </Button>
         }
       />
+
+      <section aria-label="Group structure" className="grid gap-3 lg:grid-cols-3">
+        <Card className="min-w-0 px-5 py-4 lg:col-span-2">
+          <div className="flex items-center gap-2">
+            <Building2 className="h-4 w-4 text-fbos-accent" />
+            <h2 className="text-sm font-semibold text-foreground">Group structure</h2>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            The central executive office belongs to {group?.name ?? FBOS_PARENT_COMPANY}. Each subsidiary keeps its own AI team and data boundary.
+          </p>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            <div className="rounded-md border border-fbos-gold-border bg-fbos-gold-soft px-3 py-2.5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-fbos-gold-foreground">Central Group Executive Office</p>
+              <p className="mt-1 text-sm font-medium text-foreground">{group?.name ?? FBOS_PARENT_COMPANY}</p>
+              <p className="text-xs text-muted-foreground">Holding company · council seats and group coordination</p>
+            </div>
+            <div className="min-w-0 rounded-md border border-border px-3 py-2.5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Subsidiary AI teams</p>
+              {subsidiaries.length === 0 ? (
+                <p className="mt-1 text-sm text-muted-foreground">No subsidiaries are accessible to you yet.</p>
+              ) : (
+                <ul className="mt-1 space-y-1">
+                  {subsidiaries.map((company) => (
+                    <li key={company.id} className="truncate">
+                      <Link
+                        to={`/${company.issuePrefix}/executive-office`}
+                        className="text-sm font-medium text-foreground hover:text-fbos-accent"
+                      >
+                        {company.name}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="mt-1 text-xs text-muted-foreground">Company-scoped · own agents, tasks and budgets</p>
+            </div>
+          </div>
+        </Card>
+        <Card className="min-w-0 px-5 py-4">
+          <div className="flex items-center gap-2">
+            <Network className="h-4 w-4 text-fbos-accent" />
+            <h2 className="text-sm font-semibold text-foreground">How group access works</h2>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            A central executive coordinates a subsidiary only through an active membership in that company, granted in Company settings → Members. The server checks that membership on every request; no cross-company bypass exists.
+          </p>
+        </Card>
+      </section>
 
       <div className="grid gap-3 sm:grid-cols-3">
         <Card className="px-5 py-4">
@@ -125,7 +178,21 @@ export function ExecutiveOffice() {
         </Card>
       </div>
 
-      <section aria-label="Executive seats" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div>
+        <h2 className="text-sm font-semibold text-foreground">
+          {viewingGroupOffice ? "Central executive seats" : "Subsidiary AI team"}
+        </h2>
+        <p className="text-xs text-muted-foreground">
+          {viewingGroupOffice
+            ? "Each seat is filled by a real agent in the holding company or shown as configuration required."
+            : "These agents belong to this company only. Central executives coordinate them through their membership, never by moving agents between companies."}
+        </p>
+      </div>
+
+      <section
+        aria-label={viewingGroupOffice ? "Central executive seats" : "Subsidiary AI team"}
+        className="grid gap-4 md:grid-cols-2 lg:grid-cols-3"
+      >
         {FBOS_EXECUTIVE_COUNCIL.map((role) => {
           const agent = findAgentForExecutiveRole(agents, role);
           return (

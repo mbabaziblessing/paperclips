@@ -35,16 +35,20 @@ system of record. No second auth system, database or agent runtime is added.
   electric-blue accent, gold reserved for executive elements), mapped into
   Tailwind via `@theme inline`.
 - **Shell**: the sidebar leads with an FBOS group — Command Centre, Executive
-  Office, Companies, Approvals, Finance, About FBOS — and the organisation
-  group is relabelled to FBOS vocabulary (AI Workforce, Integrations, Audit Logs).
-  Both the streamlined and classic sidebars are covered.
+  Office, Companies, Approvals, AI Usage & Costs, About FBOS — and the
+  organisation group is relabelled to FBOS vocabulary (AI Workforce,
+  Integrations, Audit Logs). Both the streamlined and classic sidebars are
+  covered. The former "Finance" label was misleading: that page is AI platform
+  and agent expenditure, not corporate accounting.
 - **Home**: the company home redirects to the Command Centre.
 - **CEO Command Centre** (`/:company/command-centre`): group KPIs (companies,
   active projects, open/completed tasks, active AI agents, people, pending
   approvals, monthly AI spend vs budget), subsidiary performance table, pending
   decisions, attention counters, run-activity chart, task distribution,
   budget-vs-spend bars and the recorded activity feed. Every figure comes from
-  the platform API; empty states are explicit.
+  the platform API; empty states are explicit, and each panel tracks its own
+  loading, error and partial-data state so a failed request is never shown as
+  a real zero. Spend is labelled AI platform expenditure, not corporate finance.
 - **AI Executive Council** (`/:company/executive-office`): the six executive
   seats, each matched to a real agent (by `metadata.fbosExecutiveRole` or title)
   or shown as *Configuration required*. Assigning work creates a real task
@@ -56,11 +60,51 @@ system of record. No second auth system, database or agent runtime is added.
 None. Phase 1 uses existing tables. Departments, corporate finance records and
 reports are Phase 2/4 work and will need their own schema and migrations.
 
-### Permissions
+### Permissions and central executive ownership
 
-No new role system. The Command Centre only reads companies the user can
-access and degrades honestly when a member list is not readable (shows “—”).
-Server-side authorization is unchanged; hiding a control is never the control.
+No new role system and no cross-company bypass. The model distinguishes:
+
+- **Central Group Executive Office** — the holding company, Future Blessing Ltd.
+  Its members are the central executives. The Executive Council is a
+  configuration layer over agents in that company.
+- **Subsidiary AI teams** — agents are rows with a `companyId` and a company
+  membership; they only run inside their own company. They are never moved
+  between companies to "share" them.
+
+A central executive coordinates a subsidiary only through an **active membership
+in that subsidiary**, granted from Company settings → Members (or by an instance
+administrator through the existing `setUserCompanyAccess` service). Every route
+calls `assertCompanyAccess` / `authorization.decide`, so that membership is
+checked server-side on each request and mutations are written to the activity
+log. The Executive Office page states this explicitly and shows which companies
+the signed-in executive can access; it does not attempt to read companies the
+API would deny. If group-wide read-only visibility is needed later, it should be
+added as an explicit, audited permission in the authorization service — not by
+weakening `assertCompanyAccess`.
+
+### Command Centre data reliability
+
+Every panel tracks its own request state. A source that did not answer renders
+“—” with an explicit *unavailable* note, never a fabricated zero. When only some
+companies answered, the page says so (partial indicator), and a **Retry failed**
+action refetches the failed queries. Spend figures are labelled **AI platform
+spend** everywhere so they are not mistaken for corporate accounting.
+
+### Corporate Finance (designed, not implemented)
+
+The `/costs` page stays the AI usage and cost ledger. A future Corporate Finance
+module needs its own schema and workflows; nothing below is operational yet:
+
+- **Entities**: `corporate_budgets`, `subsidiary_budgets`, `income_records`,
+  `expense_records`, `cash_flow_entries`, `procurement_requests`,
+  `financial_approvals`, `financial_reports` — all company-scoped, with the
+  holding company owning group-level budgets and consolidations.
+- **Workflow**: budget → commitment → expense → approval → report. Financial
+  approvals reuse the existing approval records rather than a second engine.
+- **Currency**: UGX by default (`FBOS_DEFAULT_CURRENCY`), with explicit FX
+  records for any foreign-currency line.
+- **Guardrail**: until these tables, routes and tests exist, the UI must not
+  present any corporate income, expense, cash-flow or procurement figure.
 
 ## Roadmap (not yet implemented)
 
@@ -81,9 +125,36 @@ pnpm install
 pnpm dev            # API + UI at http://localhost:3100
 ```
 
-The Base44 preview maps host port 3000 to the dev server. If the environment
-repository is not configured, setup is incomplete: run the app locally with the
-commands above, or finish environment setup on Main.
+The Base44 preview maps host port 3000 to the development server through a
+same-container nginx. It runs in `local_trusted` mode: the local process
+boundary grants an implicit board identity, so **the preview is a development
+environment, not a production deployment**. Do not expose it publicly.
+
+The Base44 compose stack (in the environment repository) keeps PostgreSQL data
+in the `paperclip-db` volume and Paperclip instance state (including generated
+keys) in the `paperclip-home` volume, and receives durable secrets from
+`/run/base44/app.env`. Backup, recovery and the production build procedure are
+documented in the environment repository's `DEPLOYMENT.md`.
+
+## Security posture
+
+- Passwords are hashed by Better Auth; no password, API key or session secret is
+  shipped to the browser or committed to this repository.
+- The preview's session and tool-action signing secrets come from the platform
+  secret store, so they survive restarts. Development placeholders must be
+  replaced before any authenticated deployment.
+- Company data is isolated by `assertCompanyAccess` and the authorization
+  service. The Command Centre only queries companies the caller can access.
+- Mutating routes write to the activity log; high-impact agent actions raise
+  approvals instead of executing directly.
+- `local_trusted` mode is development-only. A production deployment must set
+  `PAPERCLIP_DEPLOYMENT_MODE=authenticated`, a stable `BETTER_AUTH_SECRET`, and
+  HTTPS, and must not reuse preview credentials.
+- The preview's board identity is the implicit local board, which is an instance
+  administrator. It exists only in `local_trusted` mode. Production
+  administrators are real accounts granted `instance_admin` through the existing
+  `instanceUserRoles` table (`promoteInstanceAdmin`), never a shared preview
+  login.
 
 ## Attribution
 
