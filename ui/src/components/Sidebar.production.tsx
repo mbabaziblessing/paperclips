@@ -183,7 +183,7 @@ export function Sidebar() {
           <SidebarNavItem to="/executive-office" label="Executive Office" icon={Crown} />
           <SidebarNavItem to="/companies" label="Companies" icon={Building2} />
           <SidebarNavItem to="/approvals/pending" label="Approvals" icon={ShieldCheck} />
-          <SidebarNavItem to="/costs" label="Finance" icon={DollarSign} />
+          <SidebarNavItem to="/costs" label="AI Usage & Costs" icon={DollarSign} />
           <SidebarNavItem to="/about" label="About FBOS" icon={Info} />
         </SidebarSection>
 
@@ -237,7 +237,7 @@ export function Sidebar() {
           <SidebarNavItem to="/org" label="Org" icon={Network} />
           {showApps ? <SidebarNavItem to="/apps" label="Integrations" icon={Unplug} /> : null}
           <SidebarNavItem to="/timeline" label="Timeline" icon={GanttChartSquare} />
-          <SidebarNavItem to="/costs" label="Finance" icon={DollarSign} />
+          <SidebarNavItem to="/costs" label="AI Usage & Costs" icon={DollarSign} />
           {/* One entry — /audit merged into the rich Activity feed (PAP-16302). */}
           <SidebarNavItem to="/activity" label="Audit Logs" icon={History} />
           <SidebarNavItem to="/activity/commentary" label="Commentary" icon={History} />

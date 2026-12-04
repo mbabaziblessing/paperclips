@@ -37,7 +37,7 @@ const TASK_PIN_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const taskPinKey = (companyId: string, id: string) => `task:${companyId}:${id}`;
 const projectPinKey = (project: Project) => `project:${project.companyId}:${project.id}`;
 
-const moreDestinations = [
+export const moreDestinations = [
   { label: "Search", to: "/search", icon: Search },
   { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
   { label: "Projects", to: "/projects", icon: FolderOpen },
@@ -49,7 +49,7 @@ const moreDestinations = [
   { label: "Audit", to: "/activity", icon: History },
   { label: "Settings", to: "/settings", icon: Settings },
   { label: "Companies", to: "/companies", icon: Building2 },
-  { label: "Finance", to: "/costs", icon: DollarSign },
+  { label: "AI Usage & Costs", to: "/costs", icon: DollarSign },
   { label: "About FBOS", to: "/about", icon: Info },
 ] as const;
 
