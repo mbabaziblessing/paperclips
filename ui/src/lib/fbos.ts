@@ -1,4 +1,10 @@
-import type { Agent } from "@paperclipai/shared";
+import {
+  FBOS_EXECUTIVE_COUNCIL,
+  type Agent,
+  type FbosExecutiveRole,
+} from "@paperclipai/shared";
+
+export { FBOS_EXECUTIVE_COUNCIL, type FbosExecutiveRole };
 
 /**
  * FBOS corporate domain helpers.
@@ -18,93 +24,6 @@ export const FBOS_PARENT_COMPANY = "Future Blessing Ltd";
 export const FBOS_TAGLINE = "Intelligence. Automation. Enterprise Control.";
 export const FBOS_DEFAULT_CURRENCY = "UGX";
 export const FBOS_DEFAULT_TIMEZONE = "Africa/Kampala";
-
-export interface FbosExecutiveRole {
-  /** Stable key. Agents may declare it in `metadata.fbosExecutiveRole`. */
-  key: string;
-  title: string;
-  abbreviation: string;
-  /** One-line mandate shown on the council card. */
-  mandate: string;
-  responsibilities: string[];
-  /** Title/name fragments used to recognise an existing agent for this seat. */
-  matchTerms: string[];
-}
-
-export const FBOS_EXECUTIVE_COUNCIL: readonly FbosExecutiveRole[] = [
-  {
-    key: "executive-assistant",
-    title: "AI Executive Assistant",
-    abbreviation: "EA",
-    mandate: "Supports the founder: priorities, briefings, deadlines and executive summaries.",
-    responsibilities: [
-      "Prepare the founder's daily briefing",
-      "Track decisions and deadlines",
-      "Summarise executive activity",
-    ],
-    matchTerms: ["executive assistant", "chief of staff"],
-  },
-  {
-    key: "managing-director",
-    title: "AI Managing Director",
-    abbreviation: "MD",
-    mandate: "Coordinates group operations and tracks subsidiary performance.",
-    responsibilities: [
-      "Coordinate the executive departments",
-      "Track subsidiary performance",
-      "Escalate operational problems",
-    ],
-    matchTerms: ["managing director", "general manager"],
-  },
-  {
-    key: "chief-technology-officer",
-    title: "AI Chief Technology Officer",
-    abbreviation: "CTO",
-    mandate: "Oversees technology delivery, architecture and technical teams.",
-    responsibilities: [
-      "Track technology projects",
-      "Review architecture proposals",
-      "Coordinate engineering delivery",
-    ],
-    matchTerms: ["chief technology officer", "cto", "head of engineering"],
-  },
-  {
-    key: "chief-financial-officer",
-    title: "AI Chief Financial Officer",
-    abbreviation: "CFO",
-    mandate: "Prepares financial summaries, budgets and risk assessments.",
-    responsibilities: [
-      "Review budgets and planned spend",
-      "Monitor planned versus actual expenditure",
-      "Prepare forecasts and flag financial risk",
-    ],
-    matchTerms: ["chief financial officer", "cfo", "finance director"],
-  },
-  {
-    key: "chief-operating-officer",
-    title: "AI Chief Operating Officer",
-    abbreviation: "COO",
-    mandate: "Monitors operational performance, processes and bottlenecks.",
-    responsibilities: [
-      "Track operational KPIs",
-      "Identify process bottlenecks",
-      "Coordinate project delivery",
-    ],
-    matchTerms: ["chief operating officer", "coo", "head of operations"],
-  },
-  {
-    key: "chief-marketing-officer",
-    title: "AI Chief Marketing Officer",
-    abbreviation: "CMO",
-    mandate: "Plans marketing strategy, campaigns and growth recommendations.",
-    responsibilities: [
-      "Plan marketing strategy",
-      "Coordinate campaigns",
-      "Track marketing performance",
-    ],
-    matchTerms: ["chief marketing officer", "cmo", "marketing director"],
-  },
-] as const;
 
 /**
  * The holding company that owns the central group executive office. Every

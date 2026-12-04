@@ -106,7 +106,41 @@ module needs its own schema and workflows; nothing below is operational yet:
 - **Guardrail**: until these tables, routes and tests exist, the UI must not
   present any corporate income, expense, cash-flow or procurement figure.
 
-## Roadmap (not yet implemented)
+## Phase 2 — Corporate structure foundations (S1, implemented)
+
+The first Phase 2 stage adds the group as data rather than a name comparison:
+
+- **`company_profiles`** — one row per company with `entity_kind`
+  (`holding` | `subsidiary`), `parent_company_id`, legal name and UGX fiscal
+  defaults. A partial unique index allows exactly one holding company.
+- **`departments` / `department_members`** — company-scoped organisation
+  structure. Membership is a link table (`agent` | `user` | `employee`), so
+  agents and people join a department without changing the core tables.
+- **`employees`** — HR records kept separate from `company_memberships`, which
+  remains the access relationship. An employee may have no login.
+- **Shared contracts** — `packages/shared/src/fbos-corporate.ts` defines the
+  group (Future Blessing Ltd plus Bless Fashion House, PearlMart Uganda,
+  BlessPay and Future Blessing Cloud), the executive seats and the department
+  seeds. The UI re-exports the same council definition instead of keeping a
+  second copy.
+- **Idempotent bootstrap** — `pnpm fbos:bootstrap` creates the holding company,
+  the four subsidiaries, each company's departments, the six central executive
+  seats as **paused** agents (`metadata.fbosExecutiveRole`), and the founder's
+  `owner` membership plus `instance_admin`. `--dry-run` prints the plan;
+  `--founder <userId>` targets a real account. A second run creates nothing.
+
+Still not implemented: department/employee routes and UI, corporate finance,
+approval thresholds and restricted actions, and the persisted executive-seat
+registry. AI spend remains AI platform expenditure, never corporate finance.
+
+## Roadmap
+
+Phase 2 is specified in
+[`doc/plans/2026-12-04-fbos-phase-2-enterprise-architecture.md`](plans/2026-12-04-fbos-phase-2-enterprise-architecture.md):
+an audit of this implementation, the data and permission architecture it needs
+(company profiles, departments, employees, corporate finance, approval
+thresholds), and a staged order of work. Stage S1 (schema and bootstrap) is
+implemented; S2–S6 are not.
 
 | Phase | Scope |
 | --- | --- |
