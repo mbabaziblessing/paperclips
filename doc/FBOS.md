@@ -108,6 +108,13 @@ module needs its own schema and workflows; nothing below is operational yet:
 
 ## Roadmap (not yet implemented)
 
+Phase 2 is specified in
+[`doc/plans/2026-12-04-fbos-phase-2-enterprise-architecture.md`](plans/2026-12-04-fbos-phase-2-enterprise-architecture.md):
+an audit of this implementation, the data and permission architecture it needs
+(company profiles, departments, employees, corporate finance, approval
+thresholds), and a staged order of work. Nothing in that plan is operational
+yet.
+
 | Phase | Scope |
 | --- | --- |
 | 2 | Departments, human workforce records, company reporting, approval routing, audit views per company. |
