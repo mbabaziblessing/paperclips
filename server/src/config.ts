@@ -442,7 +442,13 @@ export function loadConfig(override?: PaperclipConfig | null): Config {
     heartbeatSchedulerEnabled: process.env.HEARTBEAT_SCHEDULER_ENABLED !== "false",
     heartbeatSchedulerIntervalMs: Math.max(10000, Number(process.env.HEARTBEAT_SCHEDULER_INTERVAL_MS) || 30000),
     companyDeletionEnabled,
-    telemetryEnabled: fileConfig?.telemetry?.enabled ?? true,
+    // FBOS ships with telemetry off. A deployment can opt in explicitly with
+    // PAPERCLIP_TELEMETRY_ENABLED=true (or telemetry.enabled in the instance
+    // config file); PAPERCLIP_TELEMETRY_DISABLED=1 always wins.
+    telemetryEnabled:
+      process.env.PAPERCLIP_TELEMETRY_ENABLED !== undefined
+        ? ["true", "1"].includes(process.env.PAPERCLIP_TELEMETRY_ENABLED)
+        : fileConfig?.telemetry?.enabled ?? false,
     announcementsEnabled: process.env.PAPERCLIP_ANNOUNCEMENTS_ENABLED !== "false",
     announcementsFeedUrl: process.env.PAPERCLIP_ANNOUNCEMENTS_FEED_URL?.trim() || "https://pages.paperclip.ing/announcements/v1/current.json",
   };

@@ -1,0 +1,112 @@
+# FBOS continuous integration: typecheck, tests and build on every pull request.
+#
+# This workflow is intentionally self-contained (it does not call the upstream
+# `paperclipai/paperclip` reusable workflows, which only exist in that
+# repository). Telemetry is disabled for every FBOS build.
+name: FBOS CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: fbos-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CI: "true"
+  PAPERCLIP_TELEMETRY_DISABLED: "1"
+  TURBO_TELEMETRY_DISABLED: "1"
+  # The server typecheck is layered; low-memory mode keeps each layer on one
+  # checker thread so it fits in a standard CI runner.
+  PAPERCLIP_TYPECHECK_LOW_MEMORY: "1"
+
+jobs:
+  typecheck:
+    name: Typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The workspace typecheck peaks above the memory of a small runner when
+      # packages check in parallel, so check one package at a time. The Runner
+      # package's own typecheck needs the Rust toolchain, which this job does
+      # not install; the server typecheck still builds its TypeScript output.
+      - run: >-
+          pnpm
+          --filter @paperclipai/shared
+          --filter @paperclipai/db
+          --filter @paperclipai/plugin-sdk
+          --filter @paperclipai/server
+          --filter @paperclipai/ui
+          --workspace-concurrency=1
+          typecheck
+
+  test:
+    name: Tests (Postgres)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: paperclip
+          POSTGRES_PASSWORD: paperclip_ci
+          POSTGRES_DB: paperclip_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U paperclip -d paperclip_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DATABASE_URL: postgres://paperclip:paperclip_ci@127.0.0.1:5432/paperclip_test
+      PAPERCLIP_TEST_DATABASE_URL: postgres://paperclip:paperclip_ci@127.0.0.1:5432/paperclip_test
+      FBOS_TEST_DATABASE_URL: postgres://paperclip:paperclip_ci@127.0.0.1:5432/paperclip_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Apply migrations to the CI database
+        run: pnpm db:migrate
+      # Vitest resolves @paperclipai/shared and @paperclipai/plugin-sdk through
+      # their built dist entry points, so materialize them before the suite.
+      - name: Build workspace package entry points
+        run: pnpm --filter @paperclipai/plugin-sdk ensure-build-deps
+      - run: pnpm test:run
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build

@@ -133,6 +133,38 @@ Still not implemented: department/employee routes and UI, corporate finance,
 approval thresholds and restricted actions, and the persisted executive-seat
 registry. AI spend remains AI platform expenditure, never corporate finance.
 
+## Phase 1 — foundation and checks (implemented)
+
+- **Dev stack in this repository**: `docker-compose.base44.yml` runs PostgreSQL 17
+  and the app from the cloned source (`node:24-trixie-slim`, source bind-mounted,
+  `pnpm install` then `pnpm --filter @paperclipai/server dev` with the Vite dev
+  middleware). The app server only binds loopback in `local_trusted` mode, so
+  `.base44/nginx.conf` publishes it on `0.0.0.0:3000` for the preview proxy.
+  Placeholders live in `.env.base44-defaults`; platform secrets from
+  `/run/base44/app.env` are loaded last and win.
+- **Typecheck memory**: the server typecheck is layered
+  (`server/scripts/typecheck-layers.mjs`). On a small sandbox run
+  `pnpm typecheck:low-memory` (one package at a time, one checker thread, ~3.8 GiB
+  peak) instead of `pnpm -r typecheck`. Recorded in
+  `doc/test-infrastructure.md` and used by CI.
+- **CI**: `.github/workflows/fbos-ci.yml` runs typecheck, the Vitest suite against
+  a PostgreSQL 17 service, and the build on every pull request. It is
+  self-contained; it does not call the upstream `paperclipai/paperclip` reusable
+  workflows, which do not exist in this fork.
+- **Telemetry off by default**: `telemetryEnabled` defaults to `false`. Opt in
+  with `PAPERCLIP_TELEMETRY_ENABLED=true`; `PAPERCLIP_TELEMETRY_DISABLED=1`,
+  `DO_NOT_TRACK=1` and CI still force it off. The Base44 compose sets the disable
+  flag explicitly.
+- **Branding audit**: [`FBOS-BRANDING-AUDIT.md`](FBOS-BRANDING-AUDIT.md) lists the
+  remaining Paperclip names, links, assets and outbound calls. The PWA manifest
+  was still "Paperclip" and now says FBOS.
+- **Codex review of PR #4**: three P2 findings fixed in
+  `server/src/routes/fbos-organisation.ts` — the company-structure endpoint now
+  checks access per company (and returns nothing to agents), group-wide reads
+  through it are audited, and the org chart redacts employee status and
+  employment type for readers without `workforce:read`. Covered by
+  `server/src/services/fbos-organisation-postgres.test.ts`.
+
 ## Roadmap
 
 Phase 2 is specified in
@@ -165,11 +197,13 @@ same-container nginx. It runs in `local_trusted` mode: the local process
 boundary grants an implicit board identity, so **the preview is a development
 environment, not a production deployment**. Do not expose it publicly.
 
-The Base44 compose stack (in the environment repository) keeps PostgreSQL data
-in the `paperclip-db` volume and Paperclip instance state (including generated
+The Base44 compose stack (`docker-compose.base44.yml`) keeps PostgreSQL data in
+the `paperclip-db` volume and Paperclip instance state (including generated
 keys) in the `paperclip-home` volume, and receives durable secrets from
-`/run/base44/app.env`. Backup, recovery and the production build procedure are
-documented in the environment repository's `DEPLOYMENT.md`.
+`/run/base44/app.env`. The app server binds loopback only in `local_trusted`
+mode, so `.base44/nginx.conf` forwards host port 3000 to it. Backups are written
+under `PAPERCLIP_HOME`; the production build and deployment procedure is Phase 3
+work and does not exist yet.
 
 ## Security posture
 

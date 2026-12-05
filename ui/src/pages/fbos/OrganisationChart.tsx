@@ -42,7 +42,7 @@ function PersonRow({
       <Badge variant={person.principalType === "employee" ? "secondary" : "outline"} className="ml-auto shrink-0">
         {person.principalType === "employee" ? "Human" : "AI agent"}
       </Badge>
-      {person.status !== "active" && person.status !== "running" ? (
+      {person.status && person.status !== "active" && person.status !== "running" ? (
         <span className="shrink-0 text-xs text-muted-foreground">{person.status.replace(/_/g, " ")}</span>
       ) : null}
     </span>

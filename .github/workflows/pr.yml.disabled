@@ -1,3 +1,11 @@
+# DISABLED in the FBOS fork.
+#
+# This caller invokes paperclipai/paperclip's reusable trusted-PR workflow,
+# which is the upstream project's CI definition: it gates on upstream
+# CODEOWNERS/roster variables, runner groups, environments and release-registry
+# credentials that do not exist in this fork, and its assertions track upstream
+# routes and release provenance. The fork's CI is .github/workflows/fbos-ci.yml.
+# Kept with a .disabled suffix (GitHub only loads *.yml/*.yaml) for reference.
 name: PR
 run-name: >-
   ${{ contains(github.event.pull_request.labels.*.name, 'profile-ci') && (github.event.action != 'labeled' || github.event.label.name == 'profile-ci') && format('CI profile · PR #{0}', github.event.pull_request.number) || '' }}

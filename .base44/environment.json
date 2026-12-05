@@ -1,0 +1,12 @@
+{
+  "previewPort": 3000,
+  "healthPath": "/api/health",
+  "startCommand": "docker compose -f docker-compose.base44.yml up -d",
+  "secrets": [
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "description": "Better Auth session signing secret. A development placeholder in .env.base44-defaults keeps the preview booting; replace it in the secret store for any authenticated deployment.",
+      "requiredAtBoot": false
+    }
+  ]
+}

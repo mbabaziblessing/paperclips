@@ -1,0 +1,64 @@
+name: app
+
+services:
+  db:
+    image: postgres:17
+    restart: on-failure
+    environment:
+      POSTGRES_USER: paperclip
+      POSTGRES_PASSWORD: paperclip_dev_password
+      POSTGRES_DB: paperclip
+    volumes:
+      - paperclip-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paperclip -d paperclip"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  app:
+    build:
+      context: ${BASE44_PROJECT_ROOT}
+      dockerfile: .base44/Dockerfile
+    restart: on-failure
+    working_dir: /app
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    volumes:
+      - ${BASE44_PROJECT_ROOT}:/app
+      - paperclip-home:/data/paperclip
+    env_file:
+      - ./.env.base44-defaults
+      - /run/base44/app.env
+    environment:
+      - DATABASE_URL=postgres://paperclip:paperclip_dev_password@db:5432/paperclip
+      - PORT=3100
+      - NODE_ENV=development
+      - PAPERCLIP_PUBLIC_URL=https://3000-${BASE44_PUBLIC_HOST_SUFFIX}
+      - PAPERCLIP_DEPLOYMENT_MODE=local_trusted
+      - PAPERCLIP_UI_DEV_MIDDLEWARE=true
+      - PAPERCLIP_MIGRATION_AUTO_APPLY=true
+      - PAPERCLIP_MIGRATION_PROMPT=never
+      - PAPERCLIP_HOME=/data/paperclip
+      - PAPERCLIP_TELEMETRY_DISABLED=1
+      - PAPERCLIP_NO_BROWSER=true
+      - PAPERCLIP_OPEN_ON_LISTEN=false
+      - PAPERCLIP_UPDATE_CHECK=0
+      - __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.${BASE44_SANDBOX_HOST_DOMAIN}
+    command:
+      - sh
+      - -ec
+      - pnpm install --frozen-lockfile --prefer-offline && pnpm --filter @paperclipai/plugin-sdk ensure-build-deps && nginx -c /app/.base44/nginx.conf && exec pnpm --filter @paperclipai/server dev
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/api/health >/dev/null || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 300s
+
+volumes:
+  paperclip-db:
+  paperclip-home:

@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Paperclip",
-  "short_name": "Paperclip",
-  "description": "AI-powered project management and agent coordination platform",
+  "name": "FBOS — Future Business Operating System",
+  "short_name": "FBOS",
+  "description": "FBOS by Future Blessing Ltd: AI agents that run your business operations.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
