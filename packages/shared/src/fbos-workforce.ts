@@ -25,9 +25,9 @@ const optionalText = (max: number) =>
     .string()
     .trim()
     .max(max)
-    .optional()
+    .transform((value) => (value === "" ? null : value))
     .nullable()
-    .transform((value) => (value === "" ? null : value));
+    .optional();
 
 export const companyProfileUpdateSchema = z.object({
   legalName: optionalText(200),

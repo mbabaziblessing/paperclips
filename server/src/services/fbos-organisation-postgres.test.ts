@@ -23,7 +23,7 @@ import {
 import { errorHandler } from "../middleware/error-handler.js";
 import { fbosOrganisationRoutes } from "../routes/fbos-organisation.js";
 import { fbosWorkforceRoutes } from "../routes/fbos-workforce.js";
-import { decideFbosAccess } from "./fbos-access.js";
+import { decideFbosAccess, type FbosActor } from "./fbos-access.js";
 import { fbosBootstrapService } from "./fbos-bootstrap.js";
 import { fbosGroupAccessService } from "./fbos-group-access.js";
 import { fbosOrganisationService } from "./fbos-organisation.js";
@@ -91,7 +91,7 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
     });
   }
 
-  function appFor(actor: Record<string, unknown>) {
+  function appFor(actor: object) {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
@@ -104,11 +104,10 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
     return app;
   }
 
-  const ownerActor = () => ({
+  const ownerActor = (): FbosActor => ({
     type: "board",
     source: "session",
     userId: ownerId,
-    companyIds: [holdingId, subsidiaryId],
     memberships: [
       { companyId: holdingId, membershipRole: "owner", status: "active" },
       { companyId: subsidiaryId, membershipRole: "owner", status: "active" },
@@ -289,14 +288,14 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
     });
 
     it("denies HR records to an ordinary member but keeps structure readable", async () => {
-      const actor = { type: "board", source: "session", userId: operatorId, companyIds: [subsidiaryId] };
+      const actor: FbosActor = { type: "board", source: "session", userId: operatorId };
       expect((await decideFbosAccess(db, actor, subsidiaryId, "workforce:read")).allowed).toBe(false);
       expect((await decideFbosAccess(db, actor, subsidiaryId, "departments:read")).allowed).toBe(true);
       expect((await decideFbosAccess(db, actor, subsidiaryId, "departments:manage")).allowed).toBe(false);
     });
 
     it("denies agents all S2 surfaces", async () => {
-      const actor = { type: "agent", source: "agent_key", agentId: "agent-1", companyId: subsidiaryId };
+      const actor: FbosActor = { type: "agent", source: "agent_key" };
       expect((await decideFbosAccess(db, actor, subsidiaryId, "departments:read")).allowed).toBe(false);
       expect((await decideFbosAccess(db, actor, subsidiaryId, "workforce:read")).allowed).toBe(false);
     });

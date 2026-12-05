@@ -4,6 +4,18 @@ import { MUSE_ASSET_VERSION, museStopBoundarySchema, museDetectorCleanupAttestat
 import { slackTestMessageSchema, slackTestMessageResultSchema, slackManagerAuthorizationSchema, slackSetupOptionsSchema, slackManagedProvisionSchema, slackManagedResultSchema, slackRegistrationSchema, slackSetupActionSchema, slackInstallAuthorizationSchema, slackRegistrationStateSchema, slackAppConfigurationSchema, slackAvatarStateSchema, slackAccountStateSchema } from "@paperclipai/shared";
 import { experimentalApiMetadata } from "./experimental-api-metadata.js";
 import { LINK_PREVIEW_BATCH_LIMIT, ATTENTION_SOURCE_KINDS } from "@paperclipai/shared";
+import {
+  addDepartmentMemberSchema,
+  companyProfileUpdateSchema,
+  createDepartmentSchema,
+  createEmployeeSchema,
+  grantGroupReadSchema,
+  listDepartmentsQuerySchema,
+  listEmployeesQuerySchema,
+  orgChartQuerySchema,
+  updateDepartmentSchema,
+  updateEmployeeSchema,
+} from "@paperclipai/shared";
 import { agentCaseHandoffSchema, caseWorkflowDocumentTextSchema, doneCaseHandoffSchema, createWorkflowSchema, updateWorkflowSchema, listWorkflowsSchema, readWorkflowQuerySchema } from "@paperclipai/shared";
 import {
   experimentalApiDocs,
@@ -1480,6 +1492,30 @@ const mcpSkillsBoardOperations = [
 ] as const;
 
 const BOARD_ONLY_OPERATIONS = new Set([
+  // FBOS corporate organisation and workforce records are board-only; the S2
+  // access decision denies every agent actor (routes/fbos-*.ts).
+  "GET /api/companies/{companyId}/profile",
+  "PUT /api/companies/{companyId}/profile",
+  "GET /api/companies/{companyId}/fbos-capabilities",
+  "GET /api/fbos/company-structure",
+  "GET /api/companies/{companyId}/departments",
+  "POST /api/companies/{companyId}/departments",
+  "PATCH /api/companies/{companyId}/departments/{departmentId}",
+  "POST /api/companies/{companyId}/departments/{departmentId}/archive",
+  "GET /api/companies/{companyId}/departments/{departmentId}/members",
+  "POST /api/companies/{companyId}/departments/{departmentId}/members",
+  "DELETE /api/companies/{companyId}/departments/{departmentId}/members/{memberId}",
+  "GET /api/companies/{companyId}/org-chart",
+  "GET /api/group/org-chart",
+  "GET /api/companies/{companyId}/group-read-grants",
+  "POST /api/companies/{companyId}/group-read-grants",
+  "DELETE /api/companies/{companyId}/group-read-grants/{userId}",
+  "GET /api/companies/{companyId}/employees",
+  "GET /api/companies/{companyId}/employees/export",
+  "GET /api/companies/{companyId}/employees/{employeeId}",
+  "POST /api/companies/{companyId}/employees",
+  "PATCH /api/companies/{companyId}/employees/{employeeId}",
+  "POST /api/companies/{companyId}/employees/{employeeId}/end",
   // Workload identity status and key rotation are board-only (assertBoard in routes/workload-identity.ts).
   "GET /api/companies/{companyId}/workload-identity",
   "POST /api/companies/{companyId}/workload-identity/rotation",
@@ -14269,4 +14305,182 @@ for (const [method, path, summary] of [
     400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
     404: r.notFound, 409: r.conflict, 422: r.unprocessable,
   },
+});
+
+// ─── FBOS corporate organisation and workforce ──────────────────────────────
+// The S2 organisation/workforce API. Every operation is board-only: the access
+// decision in services/fbos-access.ts denies agent actors.
+
+const fbosRecordList = z.array(z.record(z.string(), z.unknown()));
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/profile",
+  tags: ["fbos"],
+  summary: "Read a company's FBOS profile",
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+registerCurrentRoute({
+  method: "put",
+  path: "/api/companies/{companyId}/profile",
+  tags: ["fbos"],
+  summary: "Update a company's FBOS profile",
+  body: companyProfileUpdateSchema,
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/fbos-capabilities",
+  tags: ["fbos"],
+  summary: "Read the caller's FBOS permissions for a company",
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+registerCurrentRoute({
+  method: "get",
+  path: "/api/fbos/company-structure",
+  tags: ["fbos"],
+  summary: "List the companies whose structure the caller may read",
+  responses: { 200: r.ok(fbosRecordList), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/departments",
+  tags: ["fbos"],
+  summary: "List a company's departments",
+  query: listDepartmentsQuerySchema,
+  responses: { 200: r.ok(fbosRecordList), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/departments",
+  tags: ["fbos"],
+  summary: "Create a department",
+  body: createDepartmentSchema,
+  responses: { 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+registerCurrentRoute({
+  method: "patch",
+  path: "/api/companies/{companyId}/departments/{departmentId}",
+  tags: ["fbos"],
+  summary: "Update a department",
+  body: updateDepartmentSchema,
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/departments/{departmentId}/archive",
+  tags: ["fbos"],
+  summary: "Archive a department",
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/departments/{departmentId}/members",
+  tags: ["fbos"],
+  summary: "List a department's members",
+  responses: { 200: r.ok(fbosRecordList), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/departments/{departmentId}/members",
+  tags: ["fbos"],
+  summary: "Add a member to a department",
+  body: addDepartmentMemberSchema,
+  responses: { 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+registerCurrentRoute({
+  method: "delete",
+  path: "/api/companies/{companyId}/departments/{departmentId}/members/{memberId}",
+  tags: ["fbos"],
+  summary: "Remove a member from a department",
+  responses: { 204: r.noContent, 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/org-chart",
+  tags: ["fbos"],
+  summary: "Read a company's organisation chart",
+  description: "Employment status and type are redacted unless the caller holds workforce:read.",
+  query: orgChartQuerySchema,
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+registerCurrentRoute({
+  method: "get",
+  path: "/api/group/org-chart",
+  tags: ["fbos"],
+  summary: "Read the group organisation chart",
+  description: "Includes only subsidiaries the caller may read. Employment status and type are redacted unless the caller holds workforce:read for that company.",
+  query: orgChartQuerySchema,
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/group-read-grants",
+  tags: ["fbos"],
+  summary: "List audited group-wide read grants",
+  responses: { 200: r.ok(fbosRecordList), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/group-read-grants",
+  tags: ["fbos"],
+  summary: "Grant audited group-wide read access",
+  body: grantGroupReadSchema,
+  responses: { 200: r.ok(), 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+registerCurrentRoute({
+  method: "delete",
+  path: "/api/companies/{companyId}/group-read-grants/{userId}",
+  tags: ["fbos"],
+  summary: "Revoke a group-wide read grant",
+  responses: { 204: r.noContent, 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/employees",
+  tags: ["fbos"],
+  summary: "List workforce records",
+  query: listEmployeesQuerySchema,
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/employees/export",
+  tags: ["fbos"],
+  summary: "Export workforce records as CSV",
+  responses: {
+    200: { description: "Workforce CSV export", content: { "text/csv": { schema: z.string() } } },
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound,
+  },
+});
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/employees/{employeeId}",
+  tags: ["fbos"],
+  summary: "Read a workforce record",
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/employees",
+  tags: ["fbos"],
+  summary: "Create a workforce record",
+  body: createEmployeeSchema,
+  responses: { 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+registerCurrentRoute({
+  method: "patch",
+  path: "/api/companies/{companyId}/employees/{employeeId}",
+  tags: ["fbos"],
+  summary: "Update a workforce record",
+  body: updateEmployeeSchema,
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/employees/{employeeId}/end",
+  tags: ["fbos"],
+  summary: "End an employment record",
+  body: z.object({ endedOn: z.string().nullable().optional() }),
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });

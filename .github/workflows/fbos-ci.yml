@@ -89,6 +89,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Apply migrations to the CI database
         run: pnpm db:migrate
+      # Vitest resolves @paperclipai/shared and @paperclipai/plugin-sdk through
+      # their built dist entry points, so materialize them before the suite.
+      - name: Build workspace package entry points
+        run: pnpm --filter @paperclipai/plugin-sdk ensure-build-deps
       - run: pnpm test:run
 
   build:
