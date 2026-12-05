@@ -139,12 +139,13 @@ Phase 2 is specified in
 [`doc/plans/2026-12-04-fbos-phase-2-enterprise-architecture.md`](plans/2026-12-04-fbos-phase-2-enterprise-architecture.md):
 an audit of this implementation, the data and permission architecture it needs
 (company profiles, departments, employees, corporate finance, approval
-thresholds), and a staged order of work. Stage S1 (schema and bootstrap) is
-implemented; S2–S6 are not.
+thresholds), and a staged order of work. Stages S1 (schema and bootstrap)
+and S2 (corporate organisation, human workforce, group access and security) are
+implemented; S3–S6 are not.
 
 | Phase | Scope |
 | --- | --- |
-| 2 | Departments, human workforce records, company reporting, approval routing, audit views per company. |
+| 2 | Departments, human workforce records, company reporting, approval routing, audit views per company. S1 schema/bootstrap and S2 organisation/workforce/group-read are implemented. |
 | 3 | Executive briefings, multi-agent coordination, recommendation review, AI governance controls. |
 | 4 | Corporate budgets, income/expense records, budget approvals, BI reports (UGX). |
 | 5 | Integrations, notification channels, scheduled reports, automation. |
@@ -181,6 +182,15 @@ documented in the environment repository's `DEPLOYMENT.md`.
   service. The Command Centre only queries companies the caller can access.
 - Mutating routes write to the activity log; high-impact agent actions raise
   approvals instead of executing directly.
+- FBOS S2 adds `company_profile:*`, `departments:*`, `workforce:*` and
+  `group:read` permissions. Ordinary members can read the organisation
+  structure but not HR records; agents are denied the S2 surfaces outright.
+  `group:read` is explicit, read-only, limited to holding-company owners and
+  administrators, and every cross-company read is written to the target
+  company's activity log.
+- The FBOS bootstrap requires an explicit, existing founder in
+  `authenticated` deployments and never grants `instance_admin` there. Only the
+  development-only `local_trusted` mode may fall back to `local-board`.
 - `local_trusted` mode is development-only. A production deployment must set
   `PAPERCLIP_DEPLOYMENT_MODE=authenticated`, a stable `BETTER_AUTH_SECRET`, and
   HTTPS, and must not reuse preview credentials.

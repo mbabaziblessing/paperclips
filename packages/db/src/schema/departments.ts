@@ -36,14 +36,19 @@ export const departments = pgTable(
     status: text("status").notNull().default("active"),
     leadAgentId: uuid("lead_agent_id").references(() => agents.id, { onDelete: "set null" }),
     leadUserId: text("lead_user_id"),
+    /** HR manager of the department. Kept separate from the AI lead seat. */
+    managerEmployeeId: uuid("manager_employee_id"),
     sortOrder: integer("sort_order").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("departments_company_slug_uq").on(table.companyId, table.slug),
+    // Target for composite foreign keys that keep children inside the company.
+    uniqueIndex("departments_id_company_uq").on(table.id, table.companyId),
     index("departments_company_status_idx").on(table.companyId, table.status),
     index("departments_parent_idx").on(table.parentDepartmentId),
+    index("departments_company_manager_idx").on(table.companyId, table.managerEmployeeId),
     check("departments_kind_check", sql`${table.kind} in ('executive','operating','support')`),
     check("departments_status_check", sql`${table.status} in ('active','archived')`),
     check(

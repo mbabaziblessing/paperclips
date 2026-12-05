@@ -27,8 +27,12 @@ export const employees = pgTable(
       .notNull()
       .references(() => companies.id, { onDelete: "cascade" }),
     userId: text("user_id"),
+    employeeNumber: text("employee_number"),
     fullName: text("full_name").notNull(),
     jobTitle: text("job_title"),
+    departmentId: uuid("department_id"),
+    workEmail: text("work_email"),
+    phone: text("phone"),
     employmentType: text("employment_type").notNull().default("full_time"),
     status: text("status").notNull().default("active"),
     reportsToEmployeeId: uuid("reports_to_employee_id").references((): AnyPgColumn => employees.id, {
@@ -42,6 +46,13 @@ export const employees = pgTable(
   },
   (table) => [
     index("employees_company_status_idx").on(table.companyId, table.status),
+    // Target for the same-company manager foreign key.
+    uniqueIndex("employees_id_company_uq").on(table.id, table.companyId),
+    index("employees_company_department_idx").on(table.companyId, table.departmentId),
+    index("employees_company_manager_idx").on(table.companyId, table.reportsToEmployeeId),
+    uniqueIndex("employees_company_number_uq")
+      .on(table.companyId, table.employeeNumber)
+      .where(sql`${table.employeeNumber} is not null`),
     uniqueIndex("employees_company_user_uq")
       .on(table.companyId, table.userId)
       .where(sql`${table.userId} is not null`),

@@ -21,6 +21,22 @@ export const queryKeys = {
     detail: (companyId: string | null, userId: string | null, agentId: string | undefined) =>
       ["agent-chat", companyId, userId, agentId] as const,
   },
+  fbos: {
+    profile: (companyId: string) => ["fbos", "profile", companyId] as const,
+    capabilities: (companyId: string) => ["fbos", "capabilities", companyId] as const,
+    structure: ["fbos", "structure"] as const,
+    departments: (companyId: string, filters?: object) =>
+      ["fbos", "departments", companyId, filters ?? {}] as const,
+    departmentMembers: (companyId: string, departmentId: string) =>
+      ["fbos", "department-members", companyId, departmentId] as const,
+    orgChart: (companyId: string) => ["fbos", "org-chart", companyId] as const,
+    groupOrgChart: ["fbos", "group-org-chart"] as const,
+    groupReadGrants: (companyId: string) => ["fbos", "group-read-grants", companyId] as const,
+    employees: (companyId: string, filters?: object) =>
+      ["fbos", "employees", companyId, filters ?? {}] as const,
+    employee: (companyId: string, employeeId: string) =>
+      ["fbos", "employee", companyId, employeeId] as const,
+  },
   companies: {
     /**
      * Prefix for everything company-shaped. Matches the list, details and stats

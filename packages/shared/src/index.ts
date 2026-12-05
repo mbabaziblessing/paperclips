@@ -3152,3 +3152,4 @@ export type { TailscaleConnection, TailscaleDeviceLogin } from "./types/tailscal
 export * from "./agent-setup-progress.js";
 export { parseLeadingUserCommand, type LeadingUserCommand } from "./leading-user-command.js";
 export * from "./fbos-corporate.js";
+export * from "./fbos-workforce.js";

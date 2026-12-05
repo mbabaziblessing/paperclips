@@ -40,6 +40,12 @@ export function grantsForHumanRole(
         { permissionKey: "tools:use", scope: null },
         { permissionKey: "tools:admin", scope: null },
         { permissionKey: "commentary:view", scope: null },
+        { permissionKey: "company_profile:read", scope: null },
+        { permissionKey: "company_profile:manage", scope: null },
+        { permissionKey: "departments:read", scope: null },
+        { permissionKey: "departments:manage", scope: null },
+        { permissionKey: "workforce:read", scope: null },
+        { permissionKey: "workforce:manage", scope: null },
       ];
     case "admin":
       return [
@@ -55,6 +61,12 @@ export function grantsForHumanRole(
         { permissionKey: "tools:use", scope: null },
         { permissionKey: "tools:admin", scope: null },
         { permissionKey: "commentary:view", scope: null },
+        { permissionKey: "company_profile:read", scope: null },
+        { permissionKey: "company_profile:manage", scope: null },
+        { permissionKey: "departments:read", scope: null },
+        { permissionKey: "departments:manage", scope: null },
+        { permissionKey: "workforce:read", scope: null },
+        { permissionKey: "workforce:manage", scope: null },
       ];
     case "operator":
       return [
@@ -72,9 +84,16 @@ export function grantsForHumanRole(
         { permissionKey: "tools:view_audit", scope: null },
         { permissionKey: "audit:view_agent_actions", scope: null },
         { permissionKey: "commentary:view", scope: null },
+        // Ordinary members may see the organisation structure, never HR records.
+        { permissionKey: "company_profile:read", scope: null },
+        { permissionKey: "departments:read", scope: null },
       ];
     case "viewer":
-      return [{ permissionKey: "commentary:view", scope: null }];
+      return [
+        { permissionKey: "commentary:view", scope: null },
+        { permissionKey: "company_profile:read", scope: null },
+        { permissionKey: "departments:read", scope: null },
+      ];
   }
 }
 

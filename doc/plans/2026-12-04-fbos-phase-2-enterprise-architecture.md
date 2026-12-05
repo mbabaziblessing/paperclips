@@ -1,7 +1,8 @@
 # FBOS Phase 2 — Enterprise organisational architecture
 
-**Status:** stage S1 (schema foundations and bootstrap) is implemented; S2–S6
-are still planned.
+**Status:** stage S1 (schema foundations and bootstrap) and stage S2 (corporate
+organisation, human workforce, audited group-wide read access and bootstrap
+security) are implemented; S3–S6 are still planned.
 **Baseline:** `master` after PR #1 (`fbos-transformation`) and PR #2
 (`fbos-navigation-structure`).
 **Scope:** audit of the current implementation, the data and permission
@@ -573,3 +574,46 @@ S1 resolves 1, 3 and 5: prefixes `FUT`/`BFH`/`PMU`/`BPY`/`FBC` and the
 Operations/Finance/Technology/Marketing/People taxonomy are implemented, and
 `employees.user_id` is optional. Decisions 2 (thresholds) and 4 (group-wide
 read) are still open for S3 and S2 respectively.
+
+
+---
+
+## 10. Stage S2 implementation (2026-12-05)
+
+### What shipped
+
+| Area | Implementation |
+| --- | --- |
+| Company hierarchy | `company_profiles` keeps `companies` as the tenancy boundary. The server validates that a subsidiary's parent is the holding company and that no company is its own parent; a database trigger repeats the rule and rejects cycles. |
+| Departments | Company-scoped directory with kind, status, description, parent department, HR manager, AI lead and members (`employee`, `agent`, `user`). Composite foreign keys keep parents, members and managers inside the same company. |
+| Human workforce | Employee records with employee number, title, department, employment type/status, manager, dates, work contact and an optional linked login. Employment types are full-time, part-time, contract and intern; statuses are active, on leave and ended. Ending employment keeps the record and never changes access. |
+| Organisational chart | Generated from live company, department, employee and agent rows, with expand/collapse, human/AI distinction and per-company boundaries; a group view is available where access allows. |
+| Group-wide read | `group:read` is an explicit grant on the holding company. It is read-only, only reaches subsidiaries whose profile names that holding company, never grants writes, and writes `group.access.read` to the target company's activity log on every cross-company read. |
+| Bootstrap security | `resolveFbosFounder` fails closed in `authenticated` mode without an existing explicit founder, refuses `local-board`, and never auto-grants `instance_admin` outside `local_trusted`. Privilege grants are idempotent and audited. |
+| Migration | `0506_grey_songbird.sql`: employee department/contact/number columns, department manager, composite same-company foreign keys, unique employee number per company, ended-date check, and hierarchy/cycle triggers. Declared `requires_staging` for a maintenance deploy. |
+
+### Permissions added
+
+`company_profile:read`, `company_profile:manage`, `departments:read`,
+`departments:manage`, `workforce:read`, `workforce:manage`, `group:read`.
+
+Owner and administrator roles receive read+manage; operator and viewer receive
+structural read only; `group:read` is never a role default.
+
+### API
+
+`GET/PUT /companies/:companyId/profile`, `GET /companies/:companyId/fbos-capabilities`,
+`GET /fbos/company-structure`, department CRUD + members, org chart
+(`/companies/:companyId/org-chart`, `/group/org-chart`), employee CRUD + export,
+and holding-company group-read grants.
+
+### Next stages
+
+- **S3 — Corporate governance.** Configurable approval types and thresholds,
+  restricted actions, founder escalation and server-side enforcement. The
+  proposed starting thresholds (company administrator above UGX 500,000;
+  founder above UGX 5,000,000) remain configurable data, never constants.
+- **S4 — Corporate finance.** Chart of accounts, budgets, income/expense entries,
+  cash-flow reporting, procurement and approval-controlled posting. AI provider
+  expenditure stays in its own AI-usage ledger and only becomes a corporate
+  entry through a recorded human-authorised transaction.
