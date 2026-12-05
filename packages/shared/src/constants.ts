@@ -1202,6 +1202,15 @@ export const PERMISSION_KEYS = [
   "tasks:assign_scope",
   "tasks:manage_active_checkouts",
   "joins:approve",
+  // FBOS S2 — corporate organisation and human workforce.
+  "company_profile:read",
+  "company_profile:manage",
+  "departments:read",
+  "departments:manage",
+  "workforce:read",
+  "workforce:manage",
+  /** Audited, read-only access across subsidiaries for the central group office. */
+  "group:read",
 ] as const;
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
 

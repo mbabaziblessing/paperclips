@@ -31,6 +31,7 @@ async function main() {
   const db = createDb(dbUrl);
   const summary = await fbosBootstrapService(db).run({
     founderUserId: parseFlag("--founder") ?? undefined,
+    deploymentMode: config.deploymentMode,
     dryRun: process.argv.includes("--dry-run"),
   });
 
@@ -44,8 +45,16 @@ async function main() {
     );
   }
   console.log(
-    `founder=${summary.founderUserId} memberships +${summary.membershipsCreated} ` +
-      `instance_admin=${summary.instanceAdminEnsured ? "granted" : "already granted"}`,
+    `deployment=${summary.deploymentMode} founder=${summary.founderUserId}` +
+      `${summary.developmentFallback ? " (development fallback)" : ""} ` +
+      `memberships +${summary.membershipsCreated} ` +
+      `instance_admin=${
+        summary.instanceAdminSkipped
+          ? "skipped (authenticated deployment)"
+          : summary.instanceAdminEnsured
+            ? "granted"
+            : "already granted"
+      }`,
   );
   await db.$client.end({ timeout: 1 });
 }

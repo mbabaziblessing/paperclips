@@ -234,6 +234,10 @@ function ClassicSidebar({ children }: { children?: ReactNode }) {
           <SidebarNavItem to="/command-centre" label="Command Centre" icon={LayoutDashboard} />
           <SidebarNavItem to="/executive-office" label="Executive Office" icon={Crown} />
           <SidebarNavItem to="/companies" label="Companies" icon={Building2} />
+          <SidebarNavItem to="/organisation/chart" label="Organisation" icon={Network} />
+          <SidebarNavItem to="/organisation/departments" label="Departments" icon={Building2} />
+          <SidebarNavItem to="/organisation/structure" label="Company Structure" icon={GitBranch} />
+          <SidebarNavItem to="/workforce" label="Workforce" icon={Users} />
           <SidebarNavItem to="/approvals/pending" label="Approvals" icon={ShieldCheck} />
           <SidebarNavItem to="/costs" label="AI Usage & Costs" icon={DollarSign} />
           <SidebarNavItem to="/about" label="About FBOS" icon={Info} />

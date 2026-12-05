@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Inbox, Boxes, Building2, CircleCheck, Compass, Crown, DollarSign, FolderOpen, History, Info, LayoutDashboard, MessageCircle, MoreHorizontal, Network, Pin, PinOff, Plus, Repeat, Search, Settings, SquarePen, Unplug, type LucideIcon } from "lucide-react";
+import { Inbox, Boxes, Building2, CircleCheck, Compass, Crown, DollarSign, FolderOpen, History, Info, Landmark, LayoutDashboard, MessageCircle, MoreHorizontal, Network, Pin, PinOff, Plus, Repeat, Search, Settings, SquarePen, Unplug, Users, type LucideIcon } from "lucide-react";
 import type { Agent, IssueSummary, Project } from "@paperclipai/shared";
 import { useCoordinatorAttentionCount } from "@/hooks/useCoordinatorAttentionCount";
 import { instanceSettingsApi } from "@/api/instanceSettings";
@@ -49,6 +49,7 @@ export const moreDestinations = [
   { label: "Audit", to: "/activity", icon: History },
   { label: "Settings", to: "/settings", icon: Settings },
   { label: "Companies", to: "/companies", icon: Building2 },
+  { label: "Company Structure", to: "/organisation/structure", icon: Landmark },
   { label: "AI Usage & Costs", to: "/costs", icon: DollarSign },
   { label: "About FBOS", to: "/about", icon: Info },
 ] as const;
@@ -218,6 +219,9 @@ export function CoordinatorSidebar({ children }: { children?: ReactNode }) {
           <SidebarNavItem className="design-sidebar-item" to="/decisions" label="Inbox" icon={Inbox} badge={attentionCount} badgeLabel="decisions" />
           <SidebarNavItem className="design-sidebar-item" to="/command-centre" label="Command Centre" icon={LayoutDashboard} />
           <SidebarNavItem className="design-sidebar-item" to="/executive-office" label="Executive Office" icon={Crown} />
+          <SidebarNavItem className="design-sidebar-item" to="/organisation/chart" label="Organisation" icon={Network} />
+          <SidebarNavItem className="design-sidebar-item" to="/organisation/departments" label="Departments" icon={Building2} />
+          <SidebarNavItem className="design-sidebar-item" to="/workforce" label="Workforce" icon={Users} />
           {orderedPins.length > 0 && <PinnedNavigationList key={`${companyId}:${userId}`} items={orderedPins} userId={userId} onReorder={pinnedNavigation.reorder} onUnpin={pinnedNavigation.toggle} />}
         </div>
         <Flyout open={moreOpen} onOpenChange={setMoreOpen}>

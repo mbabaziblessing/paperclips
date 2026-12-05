@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import {
   agents,
+  authUsers,
   companies,
   companyMemberships,
   companyProfiles,
@@ -20,11 +21,59 @@ import { environmentService } from "./environments.js";
 
 const BOOTSTRAP_ACTOR = { actorType: "system" as const, actorId: "fbos-bootstrap" };
 
+export type FbosDeploymentMode = "local_trusted" | "authenticated";
+
 export interface FbosBootstrapOptions {
-  /** The founder's login. Defaults to the implicit local_trusted board user. */
+  /**
+   * The founder's login. Required in an authenticated deployment; only the
+   * development-only local_trusted mode may fall back to `local-board`.
+   */
   founderUserId?: string;
+  /** The deployment the bootstrap is running against. Defaults to authenticated. */
+  deploymentMode?: FbosDeploymentMode;
   /** Report the plan without writing anything. */
   dryRun?: boolean;
+}
+
+export interface FbosFounderResolution {
+  founderUserId: string;
+  /** True only for the implicit local_trusted board identity. */
+  developmentFallback: boolean;
+}
+
+/**
+ * Decide who the bootstrap may treat as founder, and fail closed otherwise.
+ *
+ * In authenticated production the founder must be named explicitly and must be
+ * a real user. The implicit `local-board` identity of a local_trusted instance
+ * is never accepted there, and no identity is ever inferred from a name or
+ * email. This is a pure function so the rule can be tested directly.
+ */
+export function resolveFbosFounder(input: {
+  deploymentMode: FbosDeploymentMode;
+  founderUserId?: string | null;
+  userExists: boolean;
+}): FbosFounderResolution {
+  const requested = input.founderUserId?.trim() ?? "";
+  if (input.deploymentMode === "authenticated") {
+    if (!requested) {
+      throw new Error(
+        "FBOS bootstrap requires an explicit founder user id in an authenticated deployment.",
+      );
+    }
+    if (requested === "local-board") {
+      throw new Error("FBOS bootstrap refuses the implicit local board identity in an authenticated deployment.");
+    }
+    if (!input.userExists) {
+      throw new Error(`FBOS bootstrap founder user ${requested} does not exist.`);
+    }
+    return { founderUserId: requested, developmentFallback: false };
+  }
+  const founderUserId = requested || "local-board";
+  if (founderUserId !== "local-board" && !input.userExists) {
+    throw new Error(`FBOS bootstrap founder user ${founderUserId} does not exist.`);
+  }
+  return { founderUserId, developmentFallback: founderUserId === "local-board" };
 }
 
 export interface FbosBootstrapCompanySummary {
@@ -41,10 +90,14 @@ export interface FbosBootstrapCompanySummary {
 
 export interface FbosBootstrapSummary {
   dryRun: boolean;
+  deploymentMode: FbosDeploymentMode;
   founderUserId: string;
+  developmentFallback: boolean;
   companies: FbosBootstrapCompanySummary[];
   membershipsCreated: number;
   instanceAdminEnsured: boolean;
+  /** True when authenticated mode refused to grant instance admin automatically. */
+  instanceAdminSkipped: boolean;
 }
 
 export function fbosBootstrapService(db: Db) {
@@ -145,6 +198,14 @@ export function fbosBootstrapService(db: Db) {
       status: "active",
       membershipRole: "owner",
     });
+    await logActivity(db, {
+      companyId,
+      ...BOOTSTRAP_ACTOR,
+      action: "membership.created",
+      entityType: "company_membership",
+      entityId: founderUserId,
+      details: { source: "fbos_bootstrap", principalType: "user", membershipRole: "owner" },
+    });
     return true;
   }
 
@@ -189,8 +250,26 @@ export function fbosBootstrapService(db: Db) {
 
   return {
     async run(options: FbosBootstrapOptions = {}): Promise<FbosBootstrapSummary> {
-      const founderUserId = options.founderUserId?.trim() || "local-board";
+      const deploymentMode: FbosDeploymentMode = options.deploymentMode ?? "authenticated";
       const dryRun = options.dryRun === true;
+
+      // Resolve (and validate) the founder before writing anything so a
+      // misconfigured deployment fails closed with no partial elevation.
+      const requestedFounder = options.founderUserId?.trim() || null;
+      const founderUserExists =
+        requestedFounder && requestedFounder !== "local-board"
+          ? await db
+              .select({ id: authUsers.id })
+              .from(authUsers)
+              .where(eq(authUsers.id, requestedFounder))
+              .then((rows) => rows.length > 0)
+          : false;
+      const founder = resolveFbosFounder({
+        deploymentMode,
+        founderUserId: requestedFounder,
+        userExists: founderUserExists,
+      });
+      const founderUserId = founder.founderUserId;
 
       const existing = await db
         .select({ id: companies.id, name: companies.name, issuePrefix: companies.issuePrefix })
@@ -206,8 +285,11 @@ export function fbosBootstrapService(db: Db) {
       if (dryRun) {
         return {
           dryRun,
+          deploymentMode,
           founderUserId,
+          developmentFallback: founder.developmentFallback,
           instanceAdminEnsured: false,
+          instanceAdminSkipped: deploymentMode === "authenticated",
           membershipsCreated: 0,
           companies: entries.map(({ definition, existingId }) => ({
             key: definition.key,
@@ -277,21 +359,42 @@ export function fbosBootstrapService(db: Db) {
         });
       }
 
-      const adminRole = await db
-        .select({ id: instanceUserRoles.id })
-        .from(instanceUserRoles)
-        .where(and(eq(instanceUserRoles.userId, founderUserId), eq(instanceUserRoles.role, "instance_admin")))
-        .then((rows) => rows[0] ?? null);
-      if (!adminRole) {
-        await db.insert(instanceUserRoles).values({ userId: founderUserId, role: "instance_admin" });
+      // Instance administration is a development convenience only. An
+      // authenticated deployment never elevates the founder automatically:
+      // that grant must be made deliberately by an existing administrator.
+      let instanceAdminEnsured = false;
+      if (deploymentMode === "local_trusted") {
+        const adminRole = await db
+          .select({ id: instanceUserRoles.id })
+          .from(instanceUserRoles)
+          .where(and(eq(instanceUserRoles.userId, founderUserId), eq(instanceUserRoles.role, "instance_admin")))
+          .then((rows) => rows[0] ?? null);
+        if (!adminRole) {
+          await db.insert(instanceUserRoles).values({ userId: founderUserId, role: "instance_admin" });
+          instanceAdminEnsured = true;
+          const adminCompanyId = summaries[0]?.companyId ?? holdingCompanyId;
+          if (adminCompanyId) {
+            await logActivity(db, {
+              companyId: adminCompanyId,
+              ...BOOTSTRAP_ACTOR,
+              action: "instance_admin.granted",
+              entityType: "instance_user_role",
+              entityId: founderUserId,
+              details: { source: "fbos_bootstrap", deploymentMode },
+            });
+          }
+        }
       }
 
       return {
         dryRun,
+        deploymentMode,
         founderUserId,
+        developmentFallback: founder.developmentFallback,
         companies: summaries,
         membershipsCreated,
-        instanceAdminEnsured: adminRole === null,
+        instanceAdminEnsured,
+        instanceAdminSkipped: deploymentMode === "authenticated",
       };
     },
   };

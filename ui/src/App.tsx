@@ -80,6 +80,21 @@ const Dashboard = lazy(() => import("./pages/Dashboard").then((module) => ({ def
 const CommandCentre = lazy(() => import("./pages/CommandCentre").then((module) => ({ default: module.CommandCentre })));
 const ExecutiveOffice = lazy(() => import("./pages/ExecutiveOffice").then((module) => ({ default: module.ExecutiveOffice })));
 const AboutFbos = lazy(() => import("./pages/AboutFbos").then((module) => ({ default: module.AboutFbos })));
+const OrganisationChart = lazy(() =>
+  import("./pages/fbos/OrganisationChart").then((module) => ({ default: module.OrganisationChart })),
+);
+const Departments = lazy(() =>
+  import("./pages/fbos/Departments").then((module) => ({ default: module.Departments })),
+);
+const CompanyStructure = lazy(() =>
+  import("./pages/fbos/CompanyStructure").then((module) => ({ default: module.CompanyStructure })),
+);
+const Workforce = lazy(() =>
+  import("./pages/fbos/Workforce").then((module) => ({ default: module.Workforce })),
+);
+const EmployeeProfile = lazy(() =>
+  import("./pages/fbos/EmployeeProfile").then((module) => ({ default: module.EmployeeProfile })),
+);
 const Responsibilities = lazy(() => import("./pages/Responsibilities").then((module) => ({ default: module.Responsibilities })));
 const ResponsibilityDetail = lazy(() => import("./pages/ResponsibilityDetail").then((module) => ({ default: module.ResponsibilityDetail })));
 const DashboardLive = lazy(() => import("./pages/DashboardLive").then((module) => ({ default: module.DashboardLive })));
@@ -166,6 +181,13 @@ function boardRoutes(streamlinedUiEnabled: boolean, combinedInboxTasksEnabled: b
           company/task/approval model. */}
       <Route path="command-centre" element={<CommandCentre />} />
       <Route path="executive-office" element={<ExecutiveOffice />} />
+      {/* FBOS S2: corporate organisation and human workforce. */}
+      <Route path="organisation" element={<Navigate to="chart" replace />} />
+      <Route path="organisation/chart" element={<OrganisationChart />} />
+      <Route path="organisation/departments" element={<Departments />} />
+      <Route path="organisation/structure" element={<CompanyStructure />} />
+      <Route path="workforce" element={<Workforce />} />
+      <Route path="workforce/:employeeId" element={<EmployeeProfile />} />
       <Route path="about" element={<AboutFbos />} />
       {/* Areas of responsibility (experimental): home when the flag is on. */}
       <Route element={<ResponsibilitiesGate />}>
