@@ -113,7 +113,7 @@ export function workspacesService(db: Db) {
             membershipRole: "owner",
           });
 
-          await logActivity(tx, {
+          await logActivity(tx as unknown as Db, {
             companyId: company!.id,
             actorType: "user",
             actorId: ownerUserId,

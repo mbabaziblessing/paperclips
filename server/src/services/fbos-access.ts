@@ -31,6 +31,8 @@ export interface FbosActor {
   userId?: string | null;
   isInstanceAdmin?: boolean;
   source?: string | null;
+  /** Companies the actor belongs to; routes use it to resolve the actor's group. */
+  companyIds?: string[];
   memberships?: Array<{ companyId: string; membershipRole?: string | null; status?: string }>;
 }
 

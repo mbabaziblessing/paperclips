@@ -109,6 +109,7 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
     type: "board",
     source: "session",
     userId: ownerId,
+    companyIds: [holdingId, subsidiaryId],
     memberships: [
       { companyId: holdingId, membershipRole: "owner", status: "active" },
       { companyId: subsidiaryId, membershipRole: "owner", status: "active" },
@@ -121,6 +122,7 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
     source: "session",
     userId: groupReaderId,
     companyIds: [holdingId],
+    memberships: [{ companyId: holdingId, membershipRole: "owner", status: "active" }],
   });
 
   beforeAll(async () => {
@@ -411,7 +413,9 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
     });
 
     it("denies a write through group-wide read access and records the read", async () => {
-      const app = appFor(ownerActor());
+      // The audited group:read grant, not holding ownership, is what reaches a
+      // subsidiary this person is not a member of.
+      const app = appFor(groupReaderActor());
       const listed = await request(app).get(`/companies/${otherSubsidiaryId}/employees`).expect(200);
       expect(Array.isArray(listed.body.employees)).toBe(true);
       await request(app)
