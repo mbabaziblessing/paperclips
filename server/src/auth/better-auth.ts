@@ -11,6 +11,7 @@ import {
   authVerifications,
 } from "@paperclipai/db";
 import type { Config } from "../config.js";
+import { logger } from "../middleware/logger.js";
 import { resolvePaperclipInstanceId } from "../home-paths.js";
 import {
   workspaceLoginHandoffPlugin,
@@ -243,6 +244,28 @@ export function resolveWorkspaceHandoffIdentity(
   };
 }
 
+/**
+ * LAUNCH REQUIREMENT — email is not wired up.
+ *
+ * There is no transactional email provider in this deployment yet, so the
+ * verification and password-reset messages are logged and dropped. Nothing is
+ * sent, and no message is ever claimed to have been delivered. Until a provider
+ * replaces this function, `PAPERCLIP_AUTH_REQUIRE_EMAIL_VERIFICATION=false` is
+ * the only way to sign in on an authenticated instance whose account has not
+ * been verified by hand.
+ *
+ * The link is logged only outside production so a developer can finish a flow
+ * locally; in production the log line carries the address and the kind, never
+ * the token.
+ */
+export function sendStubbedAuthEmail(kind: "verification" | "password-reset", email: string, url: string) {
+  if (process.env.NODE_ENV === "production") {
+    logger.warn({ kind, email }, "[auth-email-stub] email not sent: no provider configured");
+    return;
+  }
+  logger.warn({ kind, email, url }, `[auth-email-stub] ${kind} email not sent; development link: ${url}`);
+}
+
 export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins: string[]): BetterAuthInstance {
   const baseUrl = config.authBaseUrlMode === "explicit" ? config.authPublicBaseUrl : undefined;
   const publicUrl = process.env.PAPERCLIP_PUBLIC_URL?.trim() || baseUrl;
@@ -291,8 +314,21 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
     },
     emailAndPassword: {
       enabled: true,
-      requireEmailVerification: false,
+      // LAUNCH REQUIREMENT: email delivery is stubbed (see sendStubbedAuthEmail
+      // below). Turning verification on without a real sender locks new accounts
+      // out of sign-in, so the stub and this flag must ship together with a
+      // provider before the public launch.
+      requireEmailVerification: config.authRequireEmailVerification,
       disableSignUp: config.authDisableSignUp,
+      sendResetPassword: async ({ user, url }: { user: { email: string }; url: string }) => {
+        sendStubbedAuthEmail("password-reset", user.email, url);
+      },
+    },
+    emailVerification: {
+      sendOnSignUp: true,
+      sendVerificationEmail: async ({ user, url }: { user: { email: string }; url: string }) => {
+        sendStubbedAuthEmail("verification", user.email, url);
+      },
     },
     rateLimit: buildBetterAuthRateLimitOptions({
       deploymentMode: config.deploymentMode,

@@ -9,6 +9,7 @@ import { clearCloudSignInAttempt } from "@/lib/cloud-sign-in";
 import { tenantSignInReturnPath } from "@/lib/cloudLinks";
 import { queryKeys } from "../lib/queryKeys";
 import { getRememberedInvitePath } from "../lib/invite-memory";
+import { WORKSPACE_ONBOARDING_PATH } from "../lib/onboarding-route";
 import { Button } from "@/components/ui/button";
 import { AsciiArtAnimation } from "@/components/AsciiArtAnimation";
 import { PaperclipLoading } from "@/components/AnimatedPaperclipIcon";
@@ -48,14 +49,21 @@ export function AuthPage() {
 
   const bootError = healthQuery.error ?? sessionError;
 
+  // A new account on an authenticated instance continues into the self-serve
+  // workspace form; signing in returns to wherever the person was headed.
+  const postAuthPath =
+    mode === "sign_up" && healthQuery.data?.deploymentMode === "authenticated"
+      ? WORKSPACE_ONBOARDING_PATH
+      : nextPath;
+
   const bootRefetching = healthQuery.isFetching || sessionQuery.isFetching;
 
   useEffect(() => {
     if (session) {
       clearCloudSignInAttempt();
-      navigate(nextPath, { replace: true });
+      navigate(postAuthPath, { replace: true });
     }
-  }, [session, navigate, nextPath]);
+  }, [session, navigate, postAuthPath]);
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -78,7 +86,7 @@ export function AuthPage() {
       // readable (and any fetch for that session in flight) until the refetch lands.
       // Sign-in can change accounts, so drop the list outright.
       await queryClient.resetQueries({ queryKey: queryKeys.companies.all });
-      navigate(nextPath, { replace: true });
+      navigate(postAuthPath, { replace: true });
     },
     onError: (err) => {
       setError(describeError(err).body);
@@ -136,7 +144,7 @@ export function AuthPage() {
           <p className="mt-1 text-sm text-muted-foreground">
             {mode === "sign_in"
               ? "Use your email and password to access this instance."
-              : "Create an account for this instance. Email confirmation is not required in v1."}
+              : "Create an account for this instance, then set up your business workspace."}
           </p>
 
           <form

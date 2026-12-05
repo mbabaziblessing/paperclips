@@ -104,6 +104,7 @@ import { cloudRoutes } from "./routes/cloud.js";
 import { companyRoutes } from "./routes/companies.js";
 import { fbosOrganisationRoutes } from "./routes/fbos-organisation.js";
 import { fbosWorkforceRoutes } from "./routes/fbos-workforce.js";
+import { workspacesRoutes } from "./routes/workspaces.js";
 import { companySkillRoutes } from "./routes/company-skills.js";
 import { companySkillPolicyRoutes } from "./routes/company-skill-policy.js";
 import { inboxAgentPolicyRoutes } from "./routes/inbox-agent-policy.js";
@@ -767,6 +768,9 @@ export async function createApp(
   // the API root because they span company-scoped routes and the group chart.
   api.use(fbosOrganisationRoutes(db));
   api.use(fbosWorkforceRoutes(db));
+  // Self-serve workspace creation (public sign-up). Separate from the
+  // instance-admin POST /companies.
+  api.use("/workspaces", workspacesRoutes(db));
   api.use(llmRoutes(db));
   api.use(folderRoutes(db));
   api.use(companySkillRoutes(db, { pluginWorkerManager: workerManager }));

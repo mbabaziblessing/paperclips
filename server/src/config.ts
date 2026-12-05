@@ -74,6 +74,12 @@ export interface Config extends StorageConfig {
   authPublicBaseUrl: string | undefined;
   chatWebhookPublicBaseUrl: string | undefined;
   authDisableSignUp: boolean;
+  /**
+   * Whether a new account must confirm its email address before signing in.
+   * On by default in an authenticated deployment; `PAPERCLIP_AUTH_REQUIRE_EMAIL_VERIFICATION`
+   * overrides it (set it to "false" for local authenticated-mode testing).
+   */
+  authRequireEmailVerification: boolean;
   databaseMode: DatabaseMode;
   databaseUrl: string | undefined;
   databaseMigrationUrl: string | undefined;
@@ -244,6 +250,11 @@ export function loadConfig(override?: PaperclipConfig | null): Config {
     disableSignUpFromEnv !== undefined
       ? disableSignUpFromEnv === "true"
       : (fileConfig?.auth?.disableSignUp ?? false);
+  const requireVerificationFromEnv = process.env.PAPERCLIP_AUTH_REQUIRE_EMAIL_VERIFICATION;
+  const authRequireEmailVerification: boolean =
+    requireVerificationFromEnv !== undefined
+      ? requireVerificationFromEnv === "true"
+      : deploymentMode === "authenticated";
   const allowedHostnamesFromEnvRaw = process.env.PAPERCLIP_ALLOWED_HOSTNAMES;
   const allowedHostnamesFromEnv = allowedHostnamesFromEnvRaw
     ? allowedHostnamesFromEnvRaw
@@ -385,6 +396,7 @@ export function loadConfig(override?: PaperclipConfig | null): Config {
       process.env.PAPERCLIP_CHAT_WEBHOOK_PUBLIC_URL,
     ),
     authDisableSignUp,
+    authRequireEmailVerification,
     databaseMode: fileDatabaseMode,
     databaseUrl: process.env.DATABASE_URL ?? fileDbUrl,
     databaseMigrationUrl: process.env.DATABASE_MIGRATION_URL,

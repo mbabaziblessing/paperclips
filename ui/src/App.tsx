@@ -2,7 +2,7 @@ import { useCoordinatorWorkspaceEnabled } from "./hooks/useCoordinatorWorkspaceE
 import { AgentChats } from "./pages/AgentChats";
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import type { ToolConnectionCredentialSource } from "@paperclipai/shared";
-import { Navigate, Outlet, Route, Routes, useActiveCompanyPrefix, useLocation, useParams } from "@/lib/router";
+import { Navigate, Outlet, Route, Routes, useActiveCompanyPrefix, useLocation, useNavigate, useParams } from "@/lib/router";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n";
 import { Layout } from "./components/Layout";
@@ -38,10 +38,12 @@ import { useDialogActions, useDialogState } from "./context/DialogContext";
 import { loadLastInboxTab } from "./lib/inbox";
 import { TASK_VIEW_PARAM, taskViewForInboxTab, type TaskViewKey } from "./lib/task-views";
 import {
+  WORKSPACE_ONBOARDING_PATH,
   isOnboardingWizardActive,
   onboardingStepForCompany,
   shouldRedirectCompanylessRouteToOnboarding,
 } from "./lib/onboarding-route";
+import { useDeploymentMode } from "./hooks/useDeploymentMode";
 import { filterHiddenInstanceSettingsPath, normalizeRememberedInstanceSettingsPath } from "./lib/instance-settings";
 import { useCloudInstance } from "./hooks/useCloudInstance";
 import { useStreamlinedUiEnabled } from "./hooks/useStreamlinedUiEnabled";
@@ -49,6 +51,7 @@ import { cloudStackCreateUrl } from "./lib/cloudLinks";
 import { navigateTopLevel } from "@/lib/browserNavigation";
 
 const AuthPage = lazy(() => import("./pages/Auth").then((module) => ({ default: module.AuthPage })));
+const WorkspaceOnboarding = lazy(() => import("./pages/WorkspaceOnboarding").then((module) => ({ default: module.WorkspaceOnboarding })));
 const BoardClaimPage = lazy(() => import("./pages/BoardClaim").then((module) => ({ default: module.BoardClaimPage })));
 const CliAuthPage = lazy(() => import("./pages/CliAuth").then((module) => ({ default: module.CliAuthPage })));
 const InviteLandingPage = lazy(() => import("./pages/InviteLanding").then((module) => ({ default: module.InviteLandingPage })));
@@ -546,9 +549,20 @@ function LegacySkillStudioRedirect() {
   );
 }
 
+/**
+ * Where a person with no companies belongs. An authenticated instance sends them
+ * to the self-serve workspace form; a local_trusted preview keeps the agent
+ * onboarding wizard, which creates its company in-app.
+ */
+function useCompanylessLandingPath(): string {
+  const deploymentMode = useDeploymentMode();
+  return deploymentMode === "authenticated" ? WORKSPACE_ONBOARDING_PATH : "/onboarding";
+}
+
 function LegacySettingsRedirect() {
   const location = useLocation();
   const { companies, selectedCompany, loading } = useCompany();
+  const companylessLandingPath = useCompanylessLandingPath();
   const { companyPrefix } = useParams<{ companyPrefix?: string }>();
   const { hidden: hiddenSettings } = useHiddenSettings();
 
@@ -571,7 +585,7 @@ function LegacySettingsRedirect() {
         hasCompanies: false,
       })
     ) {
-      return <Navigate to="/onboarding" replace />;
+      return <Navigate to={companylessLandingPath} replace />;
     }
     return <NoCompaniesStartPage />;
   }
@@ -691,6 +705,7 @@ function CompanyRootRedirect() {
   const { companies, selectedCompany, loading } = useCompany();
   const location = useLocation();
   const home = useCompanyHomePath();
+  const companylessLandingPath = useCompanylessLandingPath();
 
   if (!loading && home.error) {
     return <QueryErrorState error={home.error} size="page" action="load your settings" onRetry={home.retry} />;
@@ -707,7 +722,7 @@ function CompanyRootRedirect() {
         hasCompanies: false,
       })
     ) {
-      return <Navigate to="/onboarding" replace />;
+      return <Navigate to={companylessLandingPath} replace />;
     }
     return <NoCompaniesStartPage />;
   }
@@ -739,6 +754,7 @@ function AuditCompatibilityRedirect({
 function UnprefixedBoardRedirect() {
   const location = useLocation();
   const { companies, selectedCompany, loading } = useCompany();
+  const companylessLandingPath = useCompanylessLandingPath();
 
   if (loading) {
     return <PaperclipLoading />;
@@ -752,7 +768,7 @@ function UnprefixedBoardRedirect() {
         hasCompanies: false,
       })
     ) {
-      return <Navigate to="/onboarding" replace />;
+      return <Navigate to={companylessLandingPath} replace />;
     }
     return <NoCompaniesStartPage />;
   }
@@ -768,6 +784,7 @@ function UnprefixedBoardRedirect() {
 function NoCompaniesStartPage() {
   const { openOnboarding } = useDialogActions();
   const { t } = useTranslation();
+  const navigate = useNavigate();
   // A managed stack with no visible companies is a loading or error state, not
   // an invitation to create one in-app — creation lives on Cloud (403 floor).
   const cloudInstance = useCloudInstance();
@@ -793,15 +810,15 @@ function NoCompaniesStartPage() {
               })}
             </p>
           ) : (
-            <Button
-              onClick={() =>
-                cloudInstance && createStackUrl
-                  ? navigateTopLevel(createStackUrl)
-                  : openOnboarding()
-              }
-            >
-              {t("app.noCompanies.newCompany", { defaultValue: "New Organization" })}
-            </Button>
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Self-serve: any signed-in person can create a workspace they
+                  own, and leaving here loses nothing — this page is the resume
+                  point for the workspace form. */}
+              <Button onClick={() => navigate(WORKSPACE_ONBOARDING_PATH)}>Create your workspace</Button>
+              <Button variant="ghost" onClick={() => openOnboarding()}>
+                {t("app.noCompanies.newCompany", { defaultValue: "New Organization" })}
+              </Button>
+            </div>
           )}
         </div>
       </div>
@@ -852,6 +869,7 @@ export function App() {
           <Route element={<ShellConfigurationGate loaded={streamlinedUiLoaded} allowPendingTaskDetail={classicStreamlinedUiLoaded && !coordinatorWorkspaceLoaded} />}>
           <Route index element={<CompanyRootRedirect />} />
           <Route path="onboarding" element={<OnboardingRoutePage />} />
+          <Route path="onboarding/workspace" element={<WorkspaceOnboarding />} />
           <Route path="instance" element={<LegacySettingsRedirect />} />
           <Route path="instance/settings" element={<LegacySettingsRedirect />} />
           <Route path="instance/settings/*" element={<LegacySettingsRedirect />} />
