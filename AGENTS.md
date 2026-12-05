@@ -81,7 +81,14 @@ preflight", "Start Dev", "Quick Health Checks", and "Database in Dev" in
 
 - The preview stack is `docker-compose.base44.yml` (PostgreSQL 17 + the app from
   the cloned source). `.base44/nginx.conf` forwards host port 3000 to the server
-  because `local_trusted` mode only binds loopback.
+  because `local_trusted` mode only binds loopback. The preview proxy arrives
+  with the rotating sandbox hostname as `Host`, which the private-hostname guard
+  rejects, so nginx rewrites `Host`/`X-Forwarded-Host` to loopback. The
+  preview's board identity is the implicit local board, which the server grants
+  only when it can identify the requesting process; it does that by reading the
+  socket's owning `/proc/<pid>/fd`, so nginx must run its worker as the same
+  user as the server (`user root;`). Otherwise every API call returns
+  "Board access required".
 - Use `pnpm typecheck:low-memory` here; `pnpm -r typecheck` runs several large
   programs in parallel and gets OOM-killed in a 7 GiB sandbox.
 - Tests that start embedded PostgreSQL cannot run as root. Run them as the
