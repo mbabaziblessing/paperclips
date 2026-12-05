@@ -11,6 +11,9 @@ import {
   orgChartQuerySchema,
   updateDepartmentSchema,
   type GroupOrgChart,
+  type OrgChartCompany,
+  type OrgChartDepartment,
+  type OrgChartPerson,
 } from "@paperclipai/shared";
 import { forbidden } from "../errors.js";
 import { validate } from "../middleware/validate.js";
@@ -23,6 +26,33 @@ import {
 import { fbosGroupAccessService } from "../services/fbos-group-access.js";
 import { fbosOrganisationService } from "../services/fbos-organisation.js";
 import { getActorInfo } from "./authz.js";
+
+/**
+ * Structural readers (`company_profile:read`) may see who reports to whom, but
+ * employment status and employment type belong to `workforce:read`. Drop those
+ * two fields for readers without it.
+ */
+function redactEmployeeDetails(people: OrgChartPerson[]): OrgChartPerson[] {
+  return people.map((person) => {
+    if (person.principalType !== "employee") return person;
+    const { status: _status, employmentType: _employmentType, ...rest } = person;
+    return rest;
+  });
+}
+
+function redactWorkforceDetails(company: OrgChartCompany | null): OrgChartCompany | null {
+  if (!company) return null;
+  const redactDepartment = (department: OrgChartDepartment): OrgChartDepartment => ({
+    ...department,
+    employees: redactEmployeeDetails(department.employees),
+    children: department.children.map(redactDepartment),
+  });
+  return {
+    ...company,
+    departments: company.departments.map(redactDepartment),
+    unassigned: redactEmployeeDetails(company.unassigned),
+  };
+}
 
 export function fbosOrganisationRoutes(db: Db) {
   const router = Router();
@@ -125,20 +155,37 @@ export function fbosOrganisationRoutes(db: Db) {
   });
 
   router.get("/fbos/company-structure", async (req, res) => {
-    const companyIds = new Set(req.actor.type === "board" ? req.actor.companyIds ?? [] : []);
+    // Agents never receive FBOS organisation data.
+    if (req.actor.type !== "board") {
+      res.json([]);
+      return;
+    }
+    const candidates = new Set<string>(req.actor.companyIds ?? []);
     const holdingCompanyId = await svc.getHoldingCompanyId();
     if (holdingCompanyId) {
-      companyIds.add(holdingCompanyId);
+      candidates.add(holdingCompanyId);
       const subsidiaries = await db
         .select({ companyId: companyProfiles.companyId })
         .from(companyProfiles)
         .where(eq(companyProfiles.parentCompanyId, holdingCompanyId));
-      for (const subsidiary of subsidiaries) {
-        const decision = await decideFbosAccess(db, req.actor, subsidiary.companyId, "company_profile:read");
-        if (decision.allowed) companyIds.add(subsidiary.companyId);
+      for (const subsidiary of subsidiaries) candidates.add(subsidiary.companyId);
+    }
+    const readable: string[] = [];
+    for (const companyId of candidates) {
+      const decision = await decideFbosAccess(db, req.actor, companyId, "company_profile:read");
+      if (!decision.allowed) continue;
+      readable.push(companyId);
+      if (decision.groupRead) {
+        await recordGroupRead(db, {
+          actor: req.actor,
+          targetCompanyId: companyId,
+          resourceType: "company_structure",
+          resourceId: companyId,
+          action: "company_structure.read",
+        });
       }
     }
-    res.json(await svc.listCompanyStructure([...companyIds]));
+    res.json(await svc.listCompanyStructure(readable));
   });
 
   // --- Departments ----------------------------------------------------------
@@ -270,7 +317,9 @@ export function fbosOrganisationRoutes(db: Db) {
         action: "org_chart.read",
       });
     }
-    res.json(chart[0] ?? null);
+    const workforce = await decideFbosAccess(db, req.actor, companyId, "workforce:read");
+    const company = chart[0] ?? null;
+    res.json(workforce.allowed ? company : redactWorkforceDetails(company));
   });
 
   router.get("/group/org-chart", async (req, res) => {
@@ -305,9 +354,17 @@ export function fbosOrganisationRoutes(db: Db) {
       }
     }
     const chart = await svc.buildOrgChart([holdingCompanyId, ...readable], query);
+    const workforceReadable = new Set<string>();
+    for (const chartCompanyId of [holdingCompanyId, ...readable]) {
+      const workforce = await decideFbosAccess(db, req.actor, chartCompanyId, "workforce:read");
+      if (workforce.allowed) workforceReadable.add(chartCompanyId);
+    }
+    const visible = (company: OrgChartCompany): OrgChartCompany =>
+      workforceReadable.has(company.companyId) ? company : (redactWorkforceDetails(company) as OrgChartCompany);
+    const holding = chart.find((company) => company.companyId === holdingCompanyId) ?? null;
     res.json({
-      holding: chart.find((company) => company.companyId === holdingCompanyId) ?? null,
-      subsidiaries: chart.filter((company) => company.companyId !== holdingCompanyId),
+      holding: holding ? visible(holding) : null,
+      subsidiaries: chart.filter((company) => company.companyId !== holdingCompanyId).map(visible),
       generatedAt: new Date().toISOString(),
     } satisfies GroupOrgChart);
   });

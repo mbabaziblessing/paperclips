@@ -77,6 +77,19 @@ Leave `DATABASE_URL` unset to use the embedded database. See "Agent worktree
 preflight", "Start Dev", "Quick Health Checks", and "Database in Dev" in
 `doc/DEVELOPING.md`.
 
+### Base44 sandbox (this fork)
+
+- The preview stack is `docker-compose.base44.yml` (PostgreSQL 17 + the app from
+  the cloned source). `.base44/nginx.conf` forwards host port 3000 to the server
+  because `local_trusted` mode only binds loopback.
+- Use `pnpm typecheck:low-memory` here; `pnpm -r typecheck` runs several large
+  programs in parallel and gets OOM-killed in a 7 GiB sandbox.
+- Tests that start embedded PostgreSQL cannot run as root. Run them as the
+  container's `node` user, or point them at a real database with
+  `PAPERCLIP_TEST_DATABASE_URL` / `FBOS_TEST_DATABASE_URL`.
+- The preview's board identity is the implicit local board; it exists only in
+  `local_trusted` mode and is not a production login.
+
 ## 5. Core Engineering Rules
 
 1. **Keep changes company-scoped.**

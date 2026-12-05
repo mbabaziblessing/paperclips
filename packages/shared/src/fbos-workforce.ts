@@ -141,7 +141,11 @@ export interface OrgChartPerson {
   principalType: "employee" | "agent";
   fullName: string;
   jobTitle: string | null;
-  status: string;
+  /**
+   * Omitted for employees when the reader has structural access
+   * (`company_profile:read`) but not `workforce:read`.
+   */
+  status?: string;
   employmentType?: string;
   departmentId?: string | null;
 }

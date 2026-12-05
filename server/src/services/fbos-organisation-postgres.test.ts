@@ -414,5 +414,74 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
       expect(chart.body.holding.companyId).toBe(holdingId);
       expect(chart.body.subsidiaries.length).toBeGreaterThanOrEqual(2);
     });
+
+    it("returns no company structure to an agent", async () => {
+      const response = await request(
+        appFor({ type: "agent", source: "agent_key", agentId: "agent-1", companyId: subsidiaryId }),
+      )
+        .get("/fbos/company-structure")
+        .expect(200);
+      expect(response.body).toEqual([]);
+    });
+
+    it("only lists companies the caller may read", async () => {
+      const response = await request(
+        appFor({ type: "board", source: "session", userId: operatorId, companyIds: [subsidiaryId] }),
+      )
+        .get("/fbos/company-structure")
+        .expect(200);
+      const ids = response.body.map((row: { companyId: string }) => row.companyId);
+      expect(ids).toContain(subsidiaryId);
+      expect(ids).not.toContain(holdingId);
+      expect(ids).not.toContain(otherSubsidiaryId);
+    });
+
+    it("audits a group-wide company-structure read on the target company", async () => {
+      // ownerActor holds group:read from the authorization test above.
+      const response = await request(appFor(ownerActor())).get("/fbos/company-structure").expect(200);
+      const ids = response.body.map((row: { companyId: string }) => row.companyId);
+      expect(ids).toContain(otherSubsidiaryId);
+      const audits = await db
+        .select({ id: activityLog.id, details: activityLog.details })
+        .from(activityLog)
+        .where(
+          and(
+            eq(activityLog.companyId, otherSubsidiaryId),
+            eq(activityLog.action, "group.access.read"),
+            eq(activityLog.entityType, "company_structure"),
+          ),
+        );
+      expect(audits.length).toBeGreaterThan(0);
+      expect((audits[0]!.details as { action?: string }).action).toBe("company_structure.read");
+    });
+
+    it("redacts employee status and employment type for structural readers", async () => {
+      const organisation = fbosOrganisationService(db);
+      const department = await organisation.createDepartment(subsidiaryId, { name: `Finance ${unique()}` });
+      await fbosWorkforceService(db).createEmployee(subsidiaryId, {
+        fullName: "Payroll Person",
+        departmentId: department.id,
+        employmentType: "contract",
+      });
+      const findPerson = (body: { departments: Array<{ id: string; employees: Array<Record<string, unknown>> }> }) =>
+        body.departments.find((node) => node.id === department.id)?.employees[0];
+
+      const structural = await request(
+        appFor({ type: "board", source: "session", userId: operatorId, companyIds: [subsidiaryId] }),
+      )
+        .get(`/companies/${subsidiaryId}/org-chart`)
+        .expect(200);
+      const redacted = findPerson(structural.body);
+      expect(redacted?.fullName).toBe("Payroll Person");
+      expect(redacted?.status).toBeUndefined();
+      expect(redacted?.employmentType).toBeUndefined();
+
+      const workforceReader = await request(appFor(ownerActor()))
+        .get(`/companies/${subsidiaryId}/org-chart`)
+        .expect(200);
+      const visible = findPerson(workforceReader.body);
+      expect(visible?.status).toBe("active");
+      expect(visible?.employmentType).toBe("contract");
+    });
   });
 });
