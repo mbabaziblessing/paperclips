@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   activityLog,
   applyPendingMigrations,
+  assets,
   authUsers,
   companies,
   companyMemberships,
@@ -20,6 +21,7 @@ import {
 } from "../__tests__/helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/error-handler.js";
 import { workspacesRoutes } from "../routes/workspaces.js";
+import { canActorReadAssetContent } from "./asset-content-access.js";
 import { decideFbosAccess, type FbosActor } from "./fbos-access.js";
 import { fbosBootstrapService } from "./fbos-bootstrap.js";
 import { fbosGroupAccessService } from "./fbos-group-access.js";
@@ -237,9 +239,9 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
 
     it("marks the seeded group once and leaves a lookalike customer company alone", async () => {
       const firstRun = await db.execute(sql`select fbos_backfill_bootstrap_keys() as marked`);
-      expect(Number((firstRun.rows[0] as { marked: number }).marked)).toBe(5);
+      expect(Number((firstRun[0] as { marked: number }).marked)).toBe(5);
       const secondRun = await db.execute(sql`select fbos_backfill_bootstrap_keys() as marked`);
-      expect(Number((secondRun.rows[0] as { marked: number }).marked)).toBe(0);
+      expect(Number((secondRun[0] as { marked: number }).marked)).toBe(0);
 
       const marked = await db
         .select({ companyId: companyProfiles.companyId, bootstrapKey: companyProfiles.bootstrapKey })
@@ -261,14 +263,19 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
 
   describe("group reads never cross tenants", () => {
     it("keeps a group:read grant inside the group that granted it", async () => {
+      // The parent link needs the same active owner on both companies, so a
+      // separate setup owner forms the groups. The reader then owns only the
+      // holding company: its access to the child comes from the group grant.
+      const setupOwner = await createUser("Group Setup Owner");
       const reader = await createUser("Tenant A Reader");
       const holdingA = await createCompany("Read A Holding");
       const childA = await createCompany("Read A Child");
       const holdingB = await createCompany("Read B Holding");
       const childB = await createCompany("Read B Child");
       for (const company of [holdingA, childA, holdingB, childB]) {
-        await member(company.id, reader, company.id === holdingA.id ? "owner" : "member");
+        await member(company.id, setupOwner, "owner");
       }
+      await member(holdingA.id, reader, "owner");
       await db.insert(companyProfiles).values({ companyId: holdingA.id, entityKind: "holding" });
       await db.insert(companyProfiles).values({ companyId: childA.id, entityKind: "subsidiary", parentCompanyId: holdingA.id });
       await db.insert(companyProfiles).values({ companyId: holdingB.id, entityKind: "holding" });
@@ -357,8 +364,8 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
         ownerUserId: owner,
         workspace: { name: "Shop" },
       });
-      expect(first.issuePrefix).toBe("SHOP");
-      expect(second.issuePrefix).toBe("SHOP2");
+      expect(first.issuePrefix).toBe("SHO");
+      expect(second.issuePrefix).toBe("SHO2");
     });
 
     it("limits how many workspaces one person may create", async () => {
@@ -456,6 +463,48 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
           .map((seed) => legacyCompanyIds[seed.key]!)
           .sort(),
       );
+    });
+  });
+
+  describe("files stay inside their tenant", () => {
+    it("serves an asset only to a member of the company that owns it", async () => {
+      const ownerA = await createUser("File Owner A");
+      const ownerB = await createUser("File Owner B");
+      const companyA = await createCompany("File Tenant A");
+      const companyB = await createCompany("File Tenant B");
+      await member(companyA.id, ownerA, "owner");
+      await member(companyB.id, ownerB, "owner");
+
+      const asset = await db
+        .insert(assets)
+        .values({
+          companyId: companyA.id,
+          provider: "local",
+          objectKey: `${companyA.id}/branding/logo.png`,
+          contentType: "image/png",
+          byteSize: 128,
+          sha256: "0".repeat(64),
+          createdByUserId: ownerA,
+        })
+        .returning()
+        .then((rows) => rows[0]!);
+
+      // A member of another tenant, even with their own company in scope, is
+      // refused: the asset's company is not one they belong to.
+      const crossTenant = await canActorReadAssetContent(
+        db,
+        { type: "board", userId: ownerB, companyIds: [companyB.id], source: "session" },
+        asset,
+      );
+      expect(crossTenant).toBe(false);
+
+      // The owning tenant can read it.
+      const sameTenant = await canActorReadAssetContent(
+        db,
+        { type: "board", userId: ownerA, companyIds: [companyA.id], source: "session" },
+        asset,
+      );
+      expect(sameTenant).toBe(true);
     });
   });
 });

@@ -51,6 +51,8 @@ import { cloudStackCreateUrl } from "./lib/cloudLinks";
 import { navigateTopLevel } from "@/lib/browserNavigation";
 
 const AuthPage = lazy(() => import("./pages/Auth").then((module) => ({ default: module.AuthPage })));
+const ResetPasswordPage = lazy(() => import("./pages/ResetPassword").then((module) => ({ default: module.ResetPasswordPage })));
+const LegalDocumentPage = lazy(() => import("./pages/LegalDocument").then((module) => ({ default: module.LegalDocumentPage })));
 const WorkspaceOnboarding = lazy(() => import("./pages/WorkspaceOnboarding").then((module) => ({ default: module.WorkspaceOnboarding })));
 const BoardClaimPage = lazy(() => import("./pages/BoardClaim").then((module) => ({ default: module.BoardClaimPage })));
 const CliAuthPage = lazy(() => import("./pages/CliAuth").then((module) => ({ default: module.CliAuthPage })));
@@ -846,6 +848,9 @@ export function App() {
     <>
         <Route path="oauth-handoff" element={<PaperclipCloudOAuthHandoffPage />} />
         <Route path="auth" element={<AuthPage />} />
+        <Route path="reset-password" element={<ResetPasswordPage />} />
+        <Route path="legal/terms" element={<LegalDocumentPage document="terms" />} />
+        <Route path="legal/privacy" element={<LegalDocumentPage document="privacy" />} />
         <Route path="board-claim/:token" element={<BoardClaimPage />} />
         <Route path="mcp-connect/:id" element={<McpConnectPage />} />
         <Route path="dot-connect/:id" element={<McpConnectPage agentPairingOnly />} />

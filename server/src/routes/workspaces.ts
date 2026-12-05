@@ -6,7 +6,6 @@ import { validate } from "../middleware/validate.js";
 import { createInviteRateLimiter } from "../services/invite-rate-limit.js";
 import { isCloudManagedInstance } from "../services/cloud-instance.js";
 import { workspacesService } from "../services/workspaces.js";
-import { assertBoard } from "./authz.js";
 
 /**
  * Self-serve workspace creation (`POST /api/workspaces`).
@@ -31,7 +30,9 @@ export function workspacesRoutes(db: Db) {
   });
 
   router.post("/", validate(createWorkspaceSchema), async (req, res) => {
-    assertBoard(req);
+    if (req.actor.type !== "board") {
+      throw unauthorized("Sign in to create a workspace.");
+    }
     if (isCloudManagedInstance()) {
       throw forbidden("Workspace creation is managed by Paperclip Cloud", { code: "cloud_managed" });
     }

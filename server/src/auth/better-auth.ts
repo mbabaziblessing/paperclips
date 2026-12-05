@@ -1,6 +1,7 @@
 import type { Request, RequestHandler } from "express";
 import type { IncomingHttpHeaders } from "node:http";
 import { betterAuth, type Auth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { toNodeHandler } from "better-auth/node";
 import type { Db } from "@paperclipai/db";
@@ -298,12 +299,46 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
         verification: authVerifications,
       },
     }),
+    user: {
+      additionalFields: {
+        // Consent captured at sign-up. The client sends the document versions
+        // it displayed; the acceptance time is set by the hook below so a caller
+        // cannot backdate it.
+        termsVersion: { type: "string" as const, required: false, input: true },
+        privacyVersion: { type: "string" as const, required: false, input: true },
+        termsAcceptedAt: { type: "date" as const, required: false, input: false, returned: false },
+      },
+    },
     account: {
       additionalFields: {
         issuer: { type: "string" as const, required: false, input: false, returned: false },
       },
     },
     databaseHooks: {
+      user: {
+        create: {
+          before: async (user: Record<string, unknown>) => {
+            const termsVersion = typeof user.termsVersion === "string" ? user.termsVersion.trim() : "";
+            const privacyVersion = typeof user.privacyVersion === "string" ? user.privacyVersion.trim() : "";
+            // An authenticated instance is the public product: consent is
+            // mandatory there. local_trusted is a developer/preview instance and
+            // keeps its old frictionless account creation.
+            if (config.deploymentMode === "authenticated" && (!termsVersion || !privacyVersion)) {
+              throw new APIError("BAD_REQUEST", {
+                message:
+                  "You must accept the terms of service and privacy policy to create an account.",
+              });
+            }
+            return {
+              data: {
+                ...user,
+                termsAcceptedAt:
+                  termsVersion && privacyVersion ? new Date() : (user.termsAcceptedAt ?? null),
+              },
+            };
+          },
+        },
+      },
       account: {
         create: {
           before: async (account: { providerId: string; issuer?: unknown }) => ({
@@ -311,6 +346,12 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
           }),
         },
       },
+    },
+    session: {
+      // A week is long enough for a small-business operator to stay signed in
+      // without keeping a stolen browser session alive indefinitely.
+      expiresIn: 60 * 60 * 24 * 7,
+      updateAge: 60 * 60 * 24,
     },
     emailAndPassword: {
       enabled: true,

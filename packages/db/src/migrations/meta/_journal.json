@@ -3543,6 +3543,13 @@
       "when": 1796504860734,
       "tag": "0507_busy_red_hulk",
       "breakpoints": true
+    },
+    {
+      "idx": 508,
+      "version": "7",
+      "when": 1796505355102,
+      "tag": "0508_chilly_baron_strucker",
+      "breakpoints": true
     }
   ]
 }

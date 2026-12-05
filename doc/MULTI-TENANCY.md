@@ -56,8 +56,8 @@ guard, the service guard, and the group-read isolation between two tenants.
 `companies.issue_prefix` stays **globally unique**: the board addresses a company
 as `/{prefix}/...`, and two companies sharing a prefix would make those URLs
 ambiguous. `POST /api/workspaces` therefore derives a prefix from the business
-name and resolves collisions the way the rest of the app does (`SHOP`, `SHOP2`,
-`SHOP3`, …). A rename keeps its allocated suffix unless the new name derives a
+name and resolves collisions the way the rest of the app does (`SHO`, `SHO2`,
+`SHO3`, …). A rename keeps its allocated suffix unless the new name derives a
 different base.
 
 ## Self-serve workspace creation
@@ -130,6 +130,37 @@ more than one holding company or any `standalone` profile:
 Verification after deploy: the seeded group must still work — five companies,
 the holding's org chart, and the founder's memberships. That is asserted in
 `fbos-tenancy-postgres.test.ts` ("bootstrap keeps the seeded group working").
+
+## Sign-up, sessions and consent
+
+- **Accounts** are email + password. Sign-up asks for the business workspace in a
+  second step, so an account can exist before it owns a company.
+- **Consent.** The sign-up form links to placeholder terms and privacy documents
+  and requires the checkbox. The server stores `user.terms_version`,
+  `user.privacy_version` and `user.terms_accepted_at`; in an authenticated
+  deployment it refuses a sign-up that carries no versions. The acceptance time
+  is set server-side, so a client cannot backdate it.
+- **Sessions** expire after 7 days and are extended at most once a day
+  (`session.expiresIn` / `updateAge` in `server/src/auth/better-auth.ts`).
+- **Lockout.** Better Auth rate-limits requests per IP. On top of that,
+  `server/src/auth/login-lockout.ts` locks one email address for 15 minutes
+  after 5 failed sign-ins in a 15-minute window and answers `429` with
+  `Retry-After`. The state is process-local; a multi-instance deployment needs a
+  shared store.
+- **Password reset.** `request-password-reset` is always reported to the person
+  as "if an account exists, a link is on its way" — the UI and the client never
+  reveal whether the address is registered. Reset tokens are single-use and
+  expire. `POST /reset-password` on the UI side is `/reset-password?token=…`.
+- **Sign-up conflicts** are reported as a generic failure, not as "this email
+  already exists".
+
+## Audit log
+
+`activity_log` is company-scoped, and every owner can read only their own
+company's rows. Stage 1 records workspace creation, invite creation/revocation,
+member role and status changes, and group grants. A sign-up that owns no company
+yet is recorded by the `user` row itself (`created_at`, plus the consent columns
+above); there is no cross-tenant instance log in Stage 1.
 
 ## Launch requirements (not done)
 
