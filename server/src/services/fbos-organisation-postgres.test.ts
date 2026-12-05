@@ -23,7 +23,7 @@ import {
 import { errorHandler } from "../middleware/error-handler.js";
 import { fbosOrganisationRoutes } from "../routes/fbos-organisation.js";
 import { fbosWorkforceRoutes } from "../routes/fbos-workforce.js";
-import { decideFbosAccess } from "./fbos-access.js";
+import { decideFbosAccess, type FbosActor } from "./fbos-access.js";
 import { fbosBootstrapService } from "./fbos-bootstrap.js";
 import { fbosGroupAccessService } from "./fbos-group-access.js";
 import { fbosOrganisationService } from "./fbos-organisation.js";
@@ -91,7 +91,7 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
     });
   }
 
-  function appFor(actor: Record<string, unknown>) {
+  function appFor(actor: object) {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
@@ -104,11 +104,10 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
     return app;
   }
 
-  const ownerActor = () => ({
+  const ownerActor = (): FbosActor => ({
     type: "board",
     source: "session",
     userId: ownerId,
-    companyIds: [holdingId, subsidiaryId],
     memberships: [
       { companyId: holdingId, membershipRole: "owner", status: "active" },
       { companyId: subsidiaryId, membershipRole: "owner", status: "active" },
@@ -289,14 +288,14 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
     });
 
     it("denies HR records to an ordinary member but keeps structure readable", async () => {
-      const actor = { type: "board", source: "session", userId: operatorId, companyIds: [subsidiaryId] };
+      const actor: FbosActor = { type: "board", source: "session", userId: operatorId };
       expect((await decideFbosAccess(db, actor, subsidiaryId, "workforce:read")).allowed).toBe(false);
       expect((await decideFbosAccess(db, actor, subsidiaryId, "departments:read")).allowed).toBe(true);
       expect((await decideFbosAccess(db, actor, subsidiaryId, "departments:manage")).allowed).toBe(false);
     });
 
     it("denies agents all S2 surfaces", async () => {
-      const actor = { type: "agent", source: "agent_key", agentId: "agent-1", companyId: subsidiaryId };
+      const actor: FbosActor = { type: "agent", source: "agent_key" };
       expect((await decideFbosAccess(db, actor, subsidiaryId, "departments:read")).allowed).toBe(false);
       expect((await decideFbosAccess(db, actor, subsidiaryId, "workforce:read")).allowed).toBe(false);
     });
@@ -413,6 +412,75 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
       const chart = await request(app).get("/group/org-chart").expect(200);
       expect(chart.body.holding.companyId).toBe(holdingId);
       expect(chart.body.subsidiaries.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it("returns no company structure to an agent", async () => {
+      const response = await request(
+        appFor({ type: "agent", source: "agent_key", agentId: "agent-1", companyId: subsidiaryId }),
+      )
+        .get("/fbos/company-structure")
+        .expect(200);
+      expect(response.body).toEqual([]);
+    });
+
+    it("only lists companies the caller may read", async () => {
+      const response = await request(
+        appFor({ type: "board", source: "session", userId: operatorId, companyIds: [subsidiaryId] }),
+      )
+        .get("/fbos/company-structure")
+        .expect(200);
+      const ids = response.body.map((row: { companyId: string }) => row.companyId);
+      expect(ids).toContain(subsidiaryId);
+      expect(ids).not.toContain(holdingId);
+      expect(ids).not.toContain(otherSubsidiaryId);
+    });
+
+    it("audits a group-wide company-structure read on the target company", async () => {
+      // ownerActor holds group:read from the authorization test above.
+      const response = await request(appFor(ownerActor())).get("/fbos/company-structure").expect(200);
+      const ids = response.body.map((row: { companyId: string }) => row.companyId);
+      expect(ids).toContain(otherSubsidiaryId);
+      const audits = await db
+        .select({ id: activityLog.id, details: activityLog.details })
+        .from(activityLog)
+        .where(
+          and(
+            eq(activityLog.companyId, otherSubsidiaryId),
+            eq(activityLog.action, "group.access.read"),
+            eq(activityLog.entityType, "company_structure"),
+          ),
+        );
+      expect(audits.length).toBeGreaterThan(0);
+      expect((audits[0]!.details as { action?: string }).action).toBe("company_structure.read");
+    });
+
+    it("redacts employee status and employment type for structural readers", async () => {
+      const organisation = fbosOrganisationService(db);
+      const department = await organisation.createDepartment(subsidiaryId, { name: `Finance ${unique()}` });
+      await fbosWorkforceService(db).createEmployee(subsidiaryId, {
+        fullName: "Payroll Person",
+        departmentId: department.id,
+        employmentType: "contract",
+      });
+      const findPerson = (body: { departments: Array<{ id: string; employees: Array<Record<string, unknown>> }> }) =>
+        body.departments.find((node) => node.id === department.id)?.employees[0];
+
+      const structural = await request(
+        appFor({ type: "board", source: "session", userId: operatorId, companyIds: [subsidiaryId] }),
+      )
+        .get(`/companies/${subsidiaryId}/org-chart`)
+        .expect(200);
+      const redacted = findPerson(structural.body);
+      expect(redacted?.fullName).toBe("Payroll Person");
+      expect(redacted?.status).toBeUndefined();
+      expect(redacted?.employmentType).toBeUndefined();
+
+      const workforceReader = await request(appFor(ownerActor()))
+        .get(`/companies/${subsidiaryId}/org-chart`)
+        .expect(200);
+      const visible = findPerson(workforceReader.body);
+      expect(visible?.status).toBe("active");
+      expect(visible?.employmentType).toBe("contract");
     });
   });
 });

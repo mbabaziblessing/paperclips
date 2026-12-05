@@ -25,9 +25,9 @@ const optionalText = (max: number) =>
     .string()
     .trim()
     .max(max)
-    .optional()
+    .transform((value) => (value === "" ? null : value))
     .nullable()
-    .transform((value) => (value === "" ? null : value));
+    .optional();
 
 export const companyProfileUpdateSchema = z.object({
   legalName: optionalText(200),
@@ -141,7 +141,11 @@ export interface OrgChartPerson {
   principalType: "employee" | "agent";
   fullName: string;
   jobTitle: string | null;
-  status: string;
+  /**
+   * Omitted for employees when the reader has structural access
+   * (`company_profile:read`) but not `workforce:read`.
+   */
+  status?: string;
   employmentType?: string;
   departmentId?: string | null;
 }

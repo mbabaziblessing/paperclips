@@ -162,6 +162,11 @@ If the memory available to the task is limited, use this command:
 node scripts/typecheck-low-memory.mjs
 ```
 
+`pnpm typecheck:low-memory` runs the same command and is what
+`.github/workflows/fbos-ci.yml` uses. The Base44 sandbox (4 cores, ~7 GiB) must
+use it: `pnpm -r typecheck` lets several packages check in parallel and the
+server layers are the largest single program.
+
 It peaks at about 3.8 GiB, against about 5.5 GiB for `pnpm -r typecheck` on 16
 cores. It also takes about twice as long.
 
