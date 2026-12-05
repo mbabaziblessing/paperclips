@@ -5,7 +5,7 @@ import {
   companyProfiles,
   principalPermissionGrants,
 } from "@paperclipai/db";
-import type { PermissionKey } from "@paperclipai/shared";
+import type { CompanyEntityKind, PermissionKey } from "@paperclipai/shared";
 import { logActivity } from "./activity-log.js";
 
 /**
@@ -31,6 +31,8 @@ export interface FbosActor {
   userId?: string | null;
   isInstanceAdmin?: boolean;
   source?: string | null;
+  /** Companies the actor belongs to; routes use it to resolve the actor's group. */
+  companyIds?: string[];
   memberships?: Array<{ companyId: string; membershipRole?: string | null; status?: string }>;
 }
 
@@ -48,13 +50,34 @@ export interface FbosAccessDecision {
 
 const DENY: FbosAccessDecision = { allowed: false, groupRead: false, reason: "denied" };
 
-export async function getHoldingCompanyId(db: Db): Promise<string | null> {
+/** The entity kind recorded for a company, or null when it has no profile. */
+export async function getCompanyEntityKind(db: Db, companyId: string): Promise<CompanyEntityKind | null> {
   const row = await db
-    .select({ companyId: companyProfiles.companyId })
+    .select({ entityKind: companyProfiles.entityKind, parentCompanyId: companyProfiles.parentCompanyId })
     .from(companyProfiles)
-    .where(eq(companyProfiles.entityKind, "holding"))
+    .where(eq(companyProfiles.companyId, companyId))
     .then((rows) => rows[0] ?? null);
-  return row?.companyId ?? null;
+  return (row?.entityKind as CompanyEntityKind | undefined) ?? null;
+}
+
+/**
+ * The holding company that heads this company's group, or null when the company
+ * belongs to no group.
+ *
+ * There is no single holding company per database any more: every tenant group
+ * has its own, and a standalone business has none. Callers must therefore ask
+ * about a company instead of looking up "the" holding company.
+ */
+export async function getGroupHoldingCompanyId(db: Db, companyId: string): Promise<string | null> {
+  const row = await db
+    .select({ entityKind: companyProfiles.entityKind, parentCompanyId: companyProfiles.parentCompanyId })
+    .from(companyProfiles)
+    .where(eq(companyProfiles.companyId, companyId))
+    .then((rows) => rows[0] ?? null);
+  if (!row) return null;
+  if (row.entityKind === "holding") return companyId;
+  if (row.entityKind === "subsidiary") return row.parentCompanyId ?? null;
+  return null;
 }
 
 async function activeMembershipRole(db: Db, companyId: string, userId: string): Promise<string | null> {
@@ -96,26 +119,28 @@ async function hasExplicitGrant(
 }
 
 /**
- * The audited group-wide read check. A grant only reaches subsidiaries whose
- * profile names the holding company as parent, and it is never read-write.
+ * The audited group-wide read check. A grant only reaches subsidiaries of the
+ * holding company that granted it, and it is never read-write.
+ *
+ * The holding company is resolved from the *target's* own parent link, so a
+ * grant made in one tenant group can never reach another group's companies —
+ * there is no global "the holding company" to leak across tenants.
  */
 export async function hasGroupReadAccess(
   db: Db,
   userId: string,
   targetCompanyId: string,
 ): Promise<boolean> {
-  const holdingCompanyId = await getHoldingCompanyId(db);
-  if (!holdingCompanyId || holdingCompanyId === targetCompanyId) return false;
-  const holdingRole = await activeMembershipRole(db, holdingCompanyId, userId);
-  if (!holdingRole) return false;
-  const granted = await hasExplicitGrant(db, holdingCompanyId, userId, "group:read");
-  if (!granted) return false;
   const target = await db
     .select({ parentCompanyId: companyProfiles.parentCompanyId })
     .from(companyProfiles)
     .where(eq(companyProfiles.companyId, targetCompanyId))
     .then((rows) => rows[0] ?? null);
-  return target?.parentCompanyId === holdingCompanyId;
+  const holdingCompanyId = target?.parentCompanyId ?? null;
+  if (!holdingCompanyId || holdingCompanyId === targetCompanyId) return false;
+  const holdingRole = await activeMembershipRole(db, holdingCompanyId, userId);
+  if (!holdingRole) return false;
+  return hasExplicitGrant(db, holdingCompanyId, userId, "group:read");
 }
 
 export async function decideFbosAccess(

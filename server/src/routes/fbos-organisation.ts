@@ -143,10 +143,10 @@ export function fbosOrganisationRoutes(db: Db) {
         decideFbosAccess(db, req.actor, companyId, "workforce:read"),
         decideFbosAccess(db, req.actor, companyId, "workforce:manage"),
       ]);
-    const holdingCompanyId = await svc.getHoldingCompanyId();
+    const groupRoot = await svc.groupRootCompanyId(companyId);
     res.json({
       companyId,
-      isHolding: holdingCompanyId === companyId,
+      isHolding: groupRoot?.isHolding === true,
       groupRead: [profileRead, departmentsRead, workforceRead].some((decision) => decision.groupRead),
       companyProfile: { read: profileRead.allowed, manage: profileManage.allowed },
       departments: { read: departmentsRead.allowed, manage: departmentsManage.allowed },
@@ -161,13 +161,18 @@ export function fbosOrganisationRoutes(db: Db) {
       return;
     }
     const candidates = new Set<string>(req.actor.companyIds ?? []);
-    const holdingCompanyId = await svc.getHoldingCompanyId();
-    if (holdingCompanyId) {
-      candidates.add(holdingCompanyId);
+    // Expand each company into the group it belongs to, so a group member sees
+    // the siblings they have access to. Groups are per tenant, so this never
+    // reaches into another customer's companies.
+    for (const candidateId of [...candidates]) {
+      const root = await svc.groupRootCompanyId(candidateId);
+      if (!root) continue;
+      candidates.add(root.rootCompanyId);
+      if (!root.isHolding) continue;
       const subsidiaries = await db
         .select({ companyId: companyProfiles.companyId })
         .from(companyProfiles)
-        .where(eq(companyProfiles.parentCompanyId, holdingCompanyId));
+        .where(eq(companyProfiles.parentCompanyId, root.rootCompanyId));
       for (const subsidiary of subsidiaries) candidates.add(subsidiary.companyId);
     }
     const readable: string[] = [];
@@ -322,8 +327,26 @@ export function fbosOrganisationRoutes(db: Db) {
     res.json(workforce.allowed ? company : redactWorkforceDetails(company));
   });
 
+  /**
+   * Resolve the group the request is about. A named company wins; otherwise the
+   * first group among the actor's own companies is used, which keeps the old
+   * single-group behaviour while never guessing across tenants.
+   */
+  async function resolveRequestGroupCompanyId(req: Request): Promise<string | null> {
+    const named = typeof req.query.companyId === "string" ? req.query.companyId.trim() : "";
+    if (named) {
+      const root = await svc.groupRootCompanyId(named);
+      return root?.rootCompanyId ?? null;
+    }
+    for (const companyId of req.actor.companyIds ?? []) {
+      const root = await svc.groupRootCompanyId(companyId);
+      if (root?.isHolding) return root.rootCompanyId;
+    }
+    return null;
+  }
+
   router.get("/group/org-chart", async (req, res) => {
-    const holdingCompanyId = await svc.getHoldingCompanyId();
+    const holdingCompanyId = await resolveRequestGroupCompanyId(req);
     if (!holdingCompanyId) {
       res.json({ holding: null, subsidiaries: [], generatedAt: new Date().toISOString() } satisfies GroupOrgChart);
       return;
@@ -372,8 +395,8 @@ export function fbosOrganisationRoutes(db: Db) {
   // --- Audited group-wide read grants ---------------------------------------
 
   async function requireHoldingManager(req: Request, companyId: string) {
-    const holdingCompanyId = await svc.getHoldingCompanyId();
-    if (!holdingCompanyId || holdingCompanyId !== companyId) {
+    const root = await svc.groupRootCompanyId(companyId);
+    if (!root?.isHolding) {
       throw forbidden("Group read grants are managed on the holding company.");
     }
     return requirePermission(req, companyId, "company_profile:manage");
@@ -382,7 +405,7 @@ export function fbosOrganisationRoutes(db: Db) {
   router.get("/companies/:companyId/group-read-grants", async (req, res) => {
     const companyId = req.params.companyId as string;
     await requireHoldingManager(req, companyId);
-    res.json(await groupAccess.listGrants());
+    res.json(await groupAccess.listGrants(companyId));
   });
 
   router.post(
@@ -392,7 +415,11 @@ export function fbosOrganisationRoutes(db: Db) {
       const companyId = req.params.companyId as string;
       await requireHoldingManager(req, companyId);
       const actor = getActorInfo(req);
-      const result = await groupAccess.grant(req.body.userId, actor.actorType === "user" ? actor.actorId : null);
+      const result = await groupAccess.grant(
+        companyId,
+        req.body.userId,
+        actor.actorType === "user" ? actor.actorId : null,
+      );
       await audit(req, {
         companyId,
         action: "group.read_granted",
@@ -408,7 +435,7 @@ export function fbosOrganisationRoutes(db: Db) {
     const companyId = req.params.companyId as string;
     const userId = req.params.userId as string;
     await requireHoldingManager(req, companyId);
-    await groupAccess.revoke(userId);
+    await groupAccess.revoke(companyId, userId);
     await audit(req, {
       companyId,
       action: "group.read_revoked",

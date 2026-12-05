@@ -1,6 +1,7 @@
 import type { Request, RequestHandler } from "express";
 import type { IncomingHttpHeaders } from "node:http";
 import { betterAuth, type Auth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { toNodeHandler } from "better-auth/node";
 import type { Db } from "@paperclipai/db";
@@ -11,6 +12,7 @@ import {
   authVerifications,
 } from "@paperclipai/db";
 import type { Config } from "../config.js";
+import { logger } from "../middleware/logger.js";
 import { resolvePaperclipInstanceId } from "../home-paths.js";
 import {
   workspaceLoginHandoffPlugin,
@@ -243,6 +245,28 @@ export function resolveWorkspaceHandoffIdentity(
   };
 }
 
+/**
+ * LAUNCH REQUIREMENT — email is not wired up.
+ *
+ * There is no transactional email provider in this deployment yet, so the
+ * verification and password-reset messages are logged and dropped. Nothing is
+ * sent, and no message is ever claimed to have been delivered. Until a provider
+ * replaces this function, `PAPERCLIP_AUTH_REQUIRE_EMAIL_VERIFICATION=false` is
+ * the only way to sign in on an authenticated instance whose account has not
+ * been verified by hand.
+ *
+ * The link is logged only outside production so a developer can finish a flow
+ * locally; in production the log line carries the address and the kind, never
+ * the token.
+ */
+export function sendStubbedAuthEmail(kind: "verification" | "password-reset", email: string, url: string) {
+  if (process.env.NODE_ENV === "production") {
+    logger.warn({ kind, email }, "[auth-email-stub] email not sent: no provider configured");
+    return;
+  }
+  logger.warn({ kind, email, url }, `[auth-email-stub] ${kind} email not sent; development link: ${url}`);
+}
+
 export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins: string[]): BetterAuthInstance {
   const baseUrl = config.authBaseUrlMode === "explicit" ? config.authPublicBaseUrl : undefined;
   const publicUrl = process.env.PAPERCLIP_PUBLIC_URL?.trim() || baseUrl;
@@ -275,12 +299,46 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
         verification: authVerifications,
       },
     }),
+    user: {
+      additionalFields: {
+        // Consent captured at sign-up. The client sends the document versions
+        // it displayed; the acceptance time is set by the hook below so a caller
+        // cannot backdate it.
+        termsVersion: { type: "string" as const, required: false, input: true },
+        privacyVersion: { type: "string" as const, required: false, input: true },
+        termsAcceptedAt: { type: "date" as const, required: false, input: false, returned: false },
+      },
+    },
     account: {
       additionalFields: {
         issuer: { type: "string" as const, required: false, input: false, returned: false },
       },
     },
     databaseHooks: {
+      user: {
+        create: {
+          before: async (user: Record<string, unknown>) => {
+            const termsVersion = typeof user.termsVersion === "string" ? user.termsVersion.trim() : "";
+            const privacyVersion = typeof user.privacyVersion === "string" ? user.privacyVersion.trim() : "";
+            // An authenticated instance is the public product: consent is
+            // mandatory there. local_trusted is a developer/preview instance and
+            // keeps its old frictionless account creation.
+            if (config.deploymentMode === "authenticated" && (!termsVersion || !privacyVersion)) {
+              throw new APIError("BAD_REQUEST", {
+                message:
+                  "You must accept the terms of service and privacy policy to create an account.",
+              });
+            }
+            return {
+              data: {
+                ...user,
+                termsAcceptedAt:
+                  termsVersion && privacyVersion ? new Date() : (user.termsAcceptedAt ?? null),
+              },
+            };
+          },
+        },
+      },
       account: {
         create: {
           before: async (account: { providerId: string; issuer?: unknown }) => ({
@@ -289,10 +347,29 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
         },
       },
     },
+    session: {
+      // A week is long enough for a small-business operator to stay signed in
+      // without keeping a stolen browser session alive indefinitely.
+      expiresIn: 60 * 60 * 24 * 7,
+      updateAge: 60 * 60 * 24,
+    },
     emailAndPassword: {
       enabled: true,
-      requireEmailVerification: false,
+      // LAUNCH REQUIREMENT: email delivery is stubbed (see sendStubbedAuthEmail
+      // below). Turning verification on without a real sender locks new accounts
+      // out of sign-in, so the stub and this flag must ship together with a
+      // provider before the public launch.
+      requireEmailVerification: config.authRequireEmailVerification,
       disableSignUp: config.authDisableSignUp,
+      sendResetPassword: async ({ user, url }: { user: { email: string }; url: string }) => {
+        sendStubbedAuthEmail("password-reset", user.email, url);
+      },
+    },
+    emailVerification: {
+      sendOnSignUp: true,
+      sendVerificationEmail: async ({ user, url }: { user: { email: string }; url: string }) => {
+        sendStubbedAuthEmail("verification", user.email, url);
+      },
     },
     rateLimit: buildBetterAuthRateLimitOptions({
       deploymentMode: config.deploymentMode,

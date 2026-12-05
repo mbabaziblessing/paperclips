@@ -61,10 +61,10 @@ describe("deriveIssuePrefixBase", () => {
 });
 
 describe("issuePrefixSuffixForAttempt", () => {
-  it("leaves the first attempt unsuffixed and grows by one A per retry", () => {
+  it("leaves the first attempt unsuffixed and numbers later retries", () => {
     expect(issuePrefixSuffixForAttempt(1)).toBe("");
-    expect(issuePrefixSuffixForAttempt(2)).toBe("A");
-    expect(issuePrefixSuffixForAttempt(3)).toBe("AA");
+    expect(issuePrefixSuffixForAttempt(2)).toBe("2");
+    expect(issuePrefixSuffixForAttempt(3)).toBe("3");
   });
 
   it("treats a non-positive attempt as the first attempt", () => {
@@ -125,8 +125,9 @@ describe("pickAvailableIssuePrefix", () => {
 
   it("skips every prefix already taken in the same family", async () => {
     const { db } = stubPrefixReadDb(["ACM", "ACMA", "ACMB"]);
-    // ACMB belongs to a different naming scheme, so it does not block ACMAA.
-    await expect(pickAvailableIssuePrefix(db, "ACM")).resolves.toBe("ACMAA");
+    // ACMA and ACMB belong to a different naming scheme, so they do not block
+    // the next numeric suffix.
+    await expect(pickAvailableIssuePrefix(db, "ACM")).resolves.toBe("ACM2");
   });
 
   it("ignores rows from an unrelated family the pattern happened to return", async () => {
@@ -135,10 +136,11 @@ describe("pickAvailableIssuePrefix", () => {
   });
 
   it("returns null when the whole suffix space is taken", async () => {
-    const exhausted = Array.from(
-      { length: MAX_ISSUE_PREFIX_ATTEMPTS },
-      (_, index) => `AC${"A".repeat(index)}`,
-    );
+    // Attempt 1 is "AC", attempts 2..MAX are "AC2".."AC10000".
+    const exhausted = [
+      "AC",
+      ...Array.from({ length: MAX_ISSUE_PREFIX_ATTEMPTS - 1 }, (_, index) => `AC${index + 2}`),
+    ];
     const { db } = stubPrefixReadDb(exhausted);
     await expect(pickAvailableIssuePrefix(db, "AC")).resolves.toBeNull();
   });

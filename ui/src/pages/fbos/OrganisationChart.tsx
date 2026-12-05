@@ -166,7 +166,13 @@ function CompanyCard({
         {accent ? <Crown className="h-4 w-4 text-fbos-gold-foreground" aria-hidden /> : <Building2 className="h-4 w-4 text-fbos-accent" aria-hidden />}
         <h3 className="text-sm font-semibold text-foreground">{company.name}</h3>
         <Badge variant="outline">{company.issuePrefix}</Badge>
-        <Badge variant="secondary">{company.entityKind === "holding" ? "Holding company" : "Subsidiary"}</Badge>
+        <Badge variant="secondary">
+          {company.entityKind === "holding"
+            ? "Holding company"
+            : company.entityKind === "subsidiary"
+              ? "Subsidiary"
+              : "Standalone business"}
+        </Badge>
         <span className="ml-auto text-xs text-muted-foreground">{peopleCount} people</span>
       </div>
       {company.departments.length === 0 && company.unassigned.length === 0 ? (
@@ -214,8 +220,8 @@ export function OrganisationChart() {
     enabled: !!selectedCompanyId && canRead,
   });
   const groupChart = useQuery({
-    queryKey: queryKeys.fbos.groupOrgChart,
-    queryFn: () => fbosOrganisationApi.getGroupOrgChart(),
+    queryKey: queryKeys.fbos.groupOrgChart(selectedCompanyId ?? "none"),
+    queryFn: () => fbosOrganisationApi.getGroupOrgChart(selectedCompanyId ?? undefined),
     enabled: canRead && view === "group",
   });
 
