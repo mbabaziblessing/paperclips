@@ -1,5 +1,7 @@
 import type {
   AddDepartmentMember,
+  CompanyBusinessType,
+  CompanyEntityKind,
   CompanyProfileUpdate,
   CreateDepartment,
   GroupOrgChart,
@@ -14,8 +16,9 @@ export interface FbosCompanyProfile {
   name: string;
   issuePrefix: string;
   status: string;
-  entityKind: "holding" | "subsidiary";
+  entityKind: CompanyEntityKind;
   parentCompanyId: string | null;
+  businessType: CompanyBusinessType | null;
   legalName: string | null;
   registrationNumber: string | null;
   country: string;
@@ -108,7 +111,12 @@ export const fbosOrganisationApi = {
 
   getOrgChart: (companyId: string) =>
     api.get<OrgChartCompany | null>(`/companies/${companyId}/org-chart`),
-  getGroupOrgChart: () => api.get<GroupOrgChart>(`/group/org-chart`),
+  // The group is resolved from a company: every tenant group has its own
+  // holding company, so the server must be told which company to look from.
+  getGroupOrgChart: (companyId?: string) =>
+    api.get<GroupOrgChart>(
+      companyId ? `/group/org-chart?companyId=${encodeURIComponent(companyId)}` : "/group/org-chart",
+    ),
 
   listGroupReadGrants: (holdingCompanyId: string) =>
     api.get<FbosGroupReadGrant[]>(`/companies/${holdingCompanyId}/group-read-grants`),

@@ -7,8 +7,22 @@
  * instead of being inferred from company names on the client.
  */
 
-export const COMPANY_ENTITY_KINDS = ["holding", "subsidiary"] as const;
+/**
+ * `holding` and `subsidiary` describe an optional multi-company group: one
+ * holding company with subsidiaries directly beneath it. `standalone` is the
+ * ordinary case — a single business workspace that belongs to no group and can
+ * be promoted into one later.
+ */
+export const COMPANY_ENTITY_KINDS = ["holding", "subsidiary", "standalone"] as const;
 export type CompanyEntityKind = (typeof COMPANY_ENTITY_KINDS)[number];
+
+/**
+ * What kind of business a workspace runs. It selects the operating template a
+ * customer is onboarded with; `other` keeps the door open for anything the
+ * catalog does not cover yet.
+ */
+export const COMPANY_BUSINESS_TYPES = ["landlord", "shop", "school", "motor_dealer", "other"] as const;
+export type CompanyBusinessType = (typeof COMPANY_BUSINESS_TYPES)[number];
 
 export const DEPARTMENT_KINDS = ["executive", "operating", "support"] as const;
 export type DepartmentKind = (typeof DEPARTMENT_KINDS)[number];
@@ -187,13 +201,22 @@ export interface ExistingGroupCompanyRef {
   id: string;
   name: string;
   issuePrefix: string;
+  /** The stored bootstrap marker, when the bootstrap created this company. */
+  bootstrapKey?: string | null;
 }
 
 /**
- * Match the group definition against the companies that already exist. Names
- * are compared case-insensitively because the Phase 1 holding company was
- * created by hand; an existing prefix owned by a different company is a hard
- * conflict the bootstrap must not silently rename.
+ * Match the group definition against the companies the bootstrap itself
+ * created.
+ *
+ * Matching is by the stored marker alone. A company that merely shares a seeded
+ * name or issue prefix belongs to a customer, and the bootstrap must never adopt
+ * it: on a multi-tenant database a business may legitimately be called "Future
+ * Blessing Ltd". Legacy FBOS databases get their markers from migration 0507,
+ * which backfills them once for the exact seeded name/prefix pair.
+ *
+ * An existing company holding a seeded issue prefix without the marker is a hard
+ * conflict — the bootstrap stops instead of renaming a customer's company.
  */
 export function planGroupCompanies(
   existing: readonly ExistingGroupCompanyRef[],
@@ -202,12 +225,16 @@ export function planGroupCompanies(
   entries: Array<{ definition: FbosGroupCompanyDefinition; existingId: string | null }>;
   prefixConflicts: Array<{ definition: FbosGroupCompanyDefinition; companyName: string }>;
 } {
-  const byName = new Map(existing.map((company) => [company.name.trim().toLowerCase(), company]));
+  const byKey = new Map(
+    existing
+      .filter((company) => Boolean(company.bootstrapKey))
+      .map((company) => [company.bootstrapKey as string, company]),
+  );
   const byPrefix = new Map(existing.map((company) => [company.issuePrefix.trim().toUpperCase(), company]));
   const prefixConflicts: Array<{ definition: FbosGroupCompanyDefinition; companyName: string }> = [];
 
   const entries = definitions.map((definition) => {
-    const match = byName.get(definition.name.trim().toLowerCase()) ?? null;
+    const match = byKey.get(definition.key) ?? null;
     if (!match) {
       const prefixOwner = byPrefix.get(definition.issuePrefix.trim().toUpperCase());
       if (prefixOwner) {

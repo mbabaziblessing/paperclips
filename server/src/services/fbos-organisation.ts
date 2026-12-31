@@ -14,6 +14,7 @@ import {
   companyHierarchyError,
   departmentParentError,
   departmentSlugFromName,
+  type CompanyBusinessType,
   type CompanyEntityKind,
   type CompanyProfileUpdate,
   type CreateDepartment,
@@ -24,7 +25,7 @@ import {
   type OrgChartPerson,
   type UpdateDepartment,
 } from "@paperclipai/shared";
-import { badRequest, conflict, notFound } from "../errors.js";
+import { badRequest, conflict, forbidden, notFound } from "../errors.js";
 
 function isUniqueViolation(error: unknown): boolean {
   return (
@@ -46,6 +47,7 @@ export interface CompanyProfileView {
   status: string;
   entityKind: CompanyEntityKind;
   parentCompanyId: string | null;
+  businessType: CompanyBusinessType | null;
   legalName: string | null;
   registrationNumber: string | null;
   country: string;
@@ -124,8 +126,9 @@ export function fbosOrganisationService(db: Db) {
       name: company.name,
       issuePrefix: company.issuePrefix,
       status: company.status,
-      entityKind: (profile?.entityKind as CompanyEntityKind | undefined) ?? "subsidiary",
+      entityKind: (profile?.entityKind as CompanyEntityKind | undefined) ?? "standalone",
       parentCompanyId: profile?.parentCompanyId ?? null,
+      businessType: (profile?.businessType as CompanyBusinessType | null | undefined) ?? null,
       legalName: profile?.legalName ?? null,
       registrationNumber: profile?.registrationNumber ?? null,
       country: profile?.country ?? "UG",
@@ -146,6 +149,7 @@ export function fbosOrganisationService(db: Db) {
         status: companies.status,
         entityKind: companyProfiles.entityKind,
         parentCompanyId: companyProfiles.parentCompanyId,
+        businessType: companyProfiles.businessType,
         legalName: companyProfiles.legalName,
         registrationNumber: companyProfiles.registrationNumber,
         country: companyProfiles.country,
@@ -162,8 +166,9 @@ export function fbosOrganisationService(db: Db) {
       name: row.name,
       issuePrefix: row.issuePrefix,
       status: row.status,
-      entityKind: (row.entityKind as CompanyEntityKind | undefined) ?? "subsidiary",
+      entityKind: (row.entityKind as CompanyEntityKind | undefined) ?? "standalone",
       parentCompanyId: row.parentCompanyId ?? null,
+      businessType: (row.businessType as CompanyBusinessType | null | undefined) ?? null,
       legalName: row.legalName ?? null,
       registrationNumber: row.registrationNumber ?? null,
       country: row.country ?? "UG",
@@ -174,6 +179,39 @@ export function fbosOrganisationService(db: Db) {
     }));
   }
 
+  /** User ids that hold an active owner membership of a company. */
+  async function activeOwnerIds(companyId: string): Promise<Set<string>> {
+    const rows = await db
+      .select({ principalId: companyMemberships.principalId })
+      .from(companyMemberships)
+      .where(
+        and(
+          eq(companyMemberships.companyId, companyId),
+          eq(companyMemberships.principalType, "user"),
+          eq(companyMemberships.status, "active"),
+          eq(companyMemberships.membershipRole, "owner"),
+        ),
+      );
+    return new Set(rows.map((row) => row.principalId));
+  }
+
+  /**
+   * A company may only join a group whose holding company the same person also
+   * owns. This is the service-level half of the cross-tenant guard: the database
+   * trigger enforces the same rule for every writer, and this half answers with
+   * a readable 403 before the write is attempted.
+   */
+  async function assertSharedOwner(companyId: string, parentCompanyId: string) {
+    const childOwners = await activeOwnerIds(companyId);
+    const parentOwners = await activeOwnerIds(parentCompanyId);
+    const shared = [...childOwners].some((ownerId) => parentOwners.has(ownerId));
+    if (!shared) {
+      throw forbidden(
+        "A company can only join a group whose holding company you also own. Ask the other company's owner to accept the link.",
+      );
+    }
+  }
+
   async function updateCompanyProfile(companyId: string, input: CompanyProfileUpdate): Promise<CompanyProfileView> {
     await getCompanyRow(companyId);
     const existing = await db
@@ -181,7 +219,8 @@ export function fbosOrganisationService(db: Db) {
       .from(companyProfiles)
       .where(eq(companyProfiles.companyId, companyId))
       .then((rows) => rows[0] ?? null);
-    const entityKind = (existing?.entityKind as CompanyEntityKind | undefined) ?? "subsidiary";
+    const entityKind =
+      input.entityKind ?? (existing?.entityKind as CompanyEntityKind | undefined) ?? "standalone";
     const parentCompanyId =
       input.parentCompanyId !== undefined ? input.parentCompanyId : existing?.parentCompanyId ?? null;
     const parent = parentCompanyId
@@ -200,10 +239,29 @@ export function fbosOrganisationService(db: Db) {
     });
     if (hierarchyError) throw badRequest(hierarchyError);
 
+    // Leaving the holding role while subsidiaries still point at this company
+    // would leave them beneath a non-holding parent.
+    if (entityKind !== "holding" && (existing?.entityKind as string | undefined) === "holding") {
+      const child = await db
+        .select({ companyId: companyProfiles.companyId })
+        .from(companyProfiles)
+        .where(eq(companyProfiles.parentCompanyId, companyId))
+        .limit(1);
+      if (child.length > 0) {
+        throw conflict("This company still has subsidiaries. Detach them before changing its group role.");
+      }
+    }
+
+    if (parentCompanyId) await assertSharedOwner(companyId, parentCompanyId);
+
     const values = {
       companyId,
       entityKind,
       parentCompanyId,
+      businessType:
+        input.businessType !== undefined
+          ? input.businessType
+          : (existing?.businessType as CompanyBusinessType | null | undefined) ?? null,
       legalName: input.legalName !== undefined ? input.legalName : existing?.legalName ?? null,
       registrationNumber:
         input.registrationNumber !== undefined ? input.registrationNumber : existing?.registrationNumber ?? null,
@@ -701,7 +759,7 @@ export function fbosOrganisationService(db: Db) {
         companyId: company.id,
         name: company.name,
         issuePrefix: company.issuePrefix,
-        entityKind: (company.entityKind as CompanyEntityKind | undefined) ?? "subsidiary",
+        entityKind: (company.entityKind as CompanyEntityKind | undefined) ?? "standalone",
         legalName: company.legalName ?? null,
         status: company.status,
         departments: roots,
@@ -713,35 +771,51 @@ export function fbosOrganisationService(db: Db) {
     });
   }
 
-  async function buildGroupOrgChart(options: { includeArchived?: boolean } = {}): Promise<GroupOrgChart> {
-    const holdingCompanyId = await db
-      .select({ companyId: companyProfiles.companyId })
+  /**
+   * The holding company that heads this company's group, and whether the
+   * company asked about is that holding company.
+   *
+   * Groups are per tenant: there is no single holding company in the database,
+   * so every caller names the company it is looking at.
+   */
+  async function groupRootCompanyId(
+    companyId: string,
+  ): Promise<{ rootCompanyId: string; isHolding: boolean } | null> {
+    const profile = await db
+      .select({ entityKind: companyProfiles.entityKind, parentCompanyId: companyProfiles.parentCompanyId })
       .from(companyProfiles)
-      .where(eq(companyProfiles.entityKind, "holding"))
+      .where(eq(companyProfiles.companyId, companyId))
       .then((rows) => rows[0] ?? null);
-    if (!holdingCompanyId) {
+    if (!profile) return null;
+    if (profile.entityKind === "holding") return { rootCompanyId: companyId, isHolding: true };
+    if (profile.entityKind === "subsidiary" && profile.parentCompanyId) {
+      return { rootCompanyId: profile.parentCompanyId, isHolding: false };
+    }
+    return { rootCompanyId: companyId, isHolding: false };
+  }
+
+  async function buildGroupOrgChart(
+    options: { companyId: string; includeArchived?: boolean },
+  ): Promise<GroupOrgChart> {
+    const root = await groupRootCompanyId(options.companyId);
+    if (!root?.isHolding) {
       return { holding: null, subsidiaries: [], generatedAt: new Date().toISOString() };
     }
     const subsidiaryRows = await db
       .select({ companyId: companyProfiles.companyId })
       .from(companyProfiles)
-      .where(eq(companyProfiles.parentCompanyId, holdingCompanyId.companyId));
-    const ids = [holdingCompanyId.companyId, ...subsidiaryRows.map((row) => row.companyId)];
+      .where(eq(companyProfiles.parentCompanyId, root.rootCompanyId));
+    const ids = [root.rootCompanyId, ...subsidiaryRows.map((row) => row.companyId)];
     const chart = await buildOrgChart(ids, options);
     return {
-      holding: chart.find((company) => company.companyId === holdingCompanyId.companyId) ?? null,
-      subsidiaries: chart.filter((company) => company.companyId !== holdingCompanyId.companyId),
+      holding: chart.find((company) => company.companyId === root.rootCompanyId) ?? null,
+      subsidiaries: chart.filter((company) => company.companyId !== root.rootCompanyId),
       generatedAt: new Date().toISOString(),
     };
   }
 
   return {
-    getHoldingCompanyId: () =>
-      db
-        .select({ companyId: companyProfiles.companyId })
-        .from(companyProfiles)
-        .where(eq(companyProfiles.entityKind, "holding"))
-        .then((rows) => rows[0]?.companyId ?? null),
+    groupRootCompanyId,
     getCompanyProfile,
     listCompanyStructure,
     updateCompanyProfile,

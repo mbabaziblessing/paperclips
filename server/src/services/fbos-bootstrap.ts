@@ -33,6 +33,13 @@ export interface FbosBootstrapOptions {
   deploymentMode?: FbosDeploymentMode;
   /** Report the plan without writing anything. */
   dryRun?: boolean;
+  /**
+   * Grant the founder instance administration. In an authenticated deployment
+   * this must be asked for explicitly (the `--grant-instance-admin` flag); it is
+   * never inferred. local_trusted keeps granting it as a development
+   * convenience.
+   */
+  grantInstanceAdmin?: boolean;
 }
 
 export interface FbosFounderResolution {
@@ -118,6 +125,9 @@ export function fbosBootstrapService(db: Db) {
       companyId,
       entityKind: definition.entityKind,
       parentCompanyId,
+      // The marker is how every later run recognises this company as one the
+      // bootstrap created. It is never derived from the name.
+      bootstrapKey: definition.key,
       legalName: definition.name,
     });
     return true;
@@ -272,14 +282,25 @@ export function fbosBootstrapService(db: Db) {
       const founderUserId = founder.founderUserId;
 
       const existing = await db
-        .select({ id: companies.id, name: companies.name, issuePrefix: companies.issuePrefix })
-        .from(companies);
+        .select({
+          id: companies.id,
+          name: companies.name,
+          issuePrefix: companies.issuePrefix,
+          bootstrapKey: companyProfiles.bootstrapKey,
+        })
+        .from(companies)
+        .leftJoin(companyProfiles, eq(companyProfiles.companyId, companies.id));
       const { entries, prefixConflicts } = planGroupCompanies(existing);
       if (prefixConflicts.length > 0) {
         const detail = prefixConflicts
           .map((conflict) => `${conflict.definition.issuePrefix} is already used by "${conflict.companyName}"`)
           .join("; ");
-        throw new Error(`FBOS bootstrap cannot claim group issue prefixes: ${detail}`);
+        throw new Error(
+          `FBOS bootstrap cannot claim group issue prefixes: ${detail}. ` +
+            "The bootstrap only reuses companies carrying its own marker, so a company it did not create " +
+            "is never adopted or renamed. On a database restored from before migration 0507, run " +
+            "SELECT fbos_backfill_bootstrap_keys(); once to mark the seeded group.",
+        );
       }
 
       if (dryRun) {
@@ -289,7 +310,7 @@ export function fbosBootstrapService(db: Db) {
           founderUserId,
           developmentFallback: founder.developmentFallback,
           instanceAdminEnsured: false,
-          instanceAdminSkipped: deploymentMode === "authenticated",
+          instanceAdminSkipped: deploymentMode === "authenticated" && options.grantInstanceAdmin !== true,
           membershipsCreated: 0,
           companies: entries.map(({ definition, existingId }) => ({
             key: definition.key,
@@ -337,13 +358,15 @@ export function fbosBootstrapService(db: Db) {
         if (definition.entityKind === "holding") holdingCompanyId = companyId;
 
         await environments.ensureLocalEnvironment(companyId);
+        // The founder membership comes first: the parent guard only accepts a
+        // subsidiary link between companies that already share an owner.
+        if (await ensureFounderMembership(companyId, founderUserId)) membershipsCreated += 1;
         await ensureProfile(companyId, definition, definition.entityKind === "holding" ? null : holdingCompanyId);
         const departmentResult = await ensureDepartment(companyId, definition);
         const seats =
           definition.entityKind === "holding"
             ? await ensureExecutiveSeats(companyId)
             : { created: 0, existing: 0 };
-        if (await ensureFounderMembership(companyId, founderUserId)) membershipsCreated += 1;
         await ensureExecutiveDepartmentMemberships(companyId);
 
         summaries.push({
@@ -359,11 +382,13 @@ export function fbosBootstrapService(db: Db) {
         });
       }
 
-      // Instance administration is a development convenience only. An
-      // authenticated deployment never elevates the founder automatically:
-      // that grant must be made deliberately by an existing administrator.
+      // Instance administration is never inferred. local_trusted grants it as a
+      // development convenience; an authenticated deployment only grants it when
+      // the operator asks for it explicitly.
+      const wantsInstanceAdmin =
+        deploymentMode === "local_trusted" || options.grantInstanceAdmin === true;
       let instanceAdminEnsured = false;
-      if (deploymentMode === "local_trusted") {
+      if (wantsInstanceAdmin) {
         const adminRole = await db
           .select({ id: instanceUserRoles.id })
           .from(instanceUserRoles)
@@ -394,7 +419,7 @@ export function fbosBootstrapService(db: Db) {
         companies: summaries,
         membershipsCreated,
         instanceAdminEnsured,
-        instanceAdminSkipped: deploymentMode === "authenticated",
+        instanceAdminSkipped: deploymentMode === "authenticated" && !instanceAdminEnsured,
       };
     },
   };

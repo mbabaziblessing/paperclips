@@ -30,7 +30,7 @@ export const queryKeys = {
     departmentMembers: (companyId: string, departmentId: string) =>
       ["fbos", "department-members", companyId, departmentId] as const,
     orgChart: (companyId: string) => ["fbos", "org-chart", companyId] as const,
-    groupOrgChart: ["fbos", "group-org-chart"] as const,
+    groupOrgChart: (companyId: string) => ["fbos", "group-org-chart", companyId] as const,
     groupReadGrants: (companyId: string) => ["fbos", "group-read-grants", companyId] as const,
     employees: (companyId: string, filters?: object) =>
       ["fbos", "employees", companyId, filters ?? {}] as const,

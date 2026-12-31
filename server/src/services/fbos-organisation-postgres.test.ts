@@ -40,6 +40,7 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
   let otherSubsidiaryId: string;
   let ownerId: string;
   let operatorId: string;
+  let groupReaderId: string;
 
   const unique = () => Math.random().toString(36).slice(2, 8).toUpperCase();
 
@@ -108,10 +109,20 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
     type: "board",
     source: "session",
     userId: ownerId,
+    companyIds: [holdingId, subsidiaryId],
     memberships: [
       { companyId: holdingId, membershipRole: "owner", status: "active" },
       { companyId: subsidiaryId, membershipRole: "owner", status: "active" },
     ],
+  });
+
+  /** An owner of the holding company only — not a member of any subsidiary. */
+  const groupReaderActor = (): FbosActor => ({
+    type: "board",
+    source: "session",
+    userId: groupReaderId,
+    companyIds: [holdingId],
+    memberships: [{ companyId: holdingId, membershipRole: "owner", status: "active" }],
   });
 
   beforeAll(async () => {
@@ -124,15 +135,21 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
     holdingId = await createCompany("Future Blessing Ltd");
     subsidiaryId = await createCompany("Bless Fashion House");
     otherSubsidiaryId = await createCompany("PearlMart Uganda");
+
+    // Memberships come before the profiles: migration 0507 only accepts a
+    // parent link between companies that already share an active owner.
+    ownerId = await createUser("Founder");
+    operatorId = await createUser("Operator");
+    groupReaderId = await createUser("Group Reader");
+    await member(holdingId, ownerId, "owner");
+    await member(subsidiaryId, ownerId, "owner");
+    await member(otherSubsidiaryId, ownerId, "owner");
+    await member(holdingId, groupReaderId, "owner");
+    await member(subsidiaryId, operatorId, "operator");
+
     await db.insert(companyProfiles).values({ companyId: holdingId, entityKind: "holding", legalName: "Future Blessing Ltd" });
     await db.insert(companyProfiles).values({ companyId: subsidiaryId, entityKind: "subsidiary", parentCompanyId: holdingId });
     await db.insert(companyProfiles).values({ companyId: otherSubsidiaryId, entityKind: "subsidiary", parentCompanyId: holdingId });
-
-    ownerId = await createUser("Founder");
-    operatorId = await createUser("Operator");
-    await member(holdingId, ownerId, "owner");
-    await member(subsidiaryId, ownerId, "owner");
-    await member(subsidiaryId, operatorId, "operator");
   }, 120_000);
 
   afterAll(async () => {
@@ -301,18 +318,26 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
     });
 
     it("grants audited read-only access to a holding owner with group:read", async () => {
-      const granted = await fbosGroupAccessService(db).grant(ownerId, ownerId);
+      const granted = await fbosGroupAccessService(db).grant(holdingId, groupReaderId, ownerId);
       expect(granted.created).toBe(true);
-      const read = await decideFbosAccess(db, ownerActor(), otherSubsidiaryId, "workforce:read");
+      const read = await decideFbosAccess(db, groupReaderActor(), otherSubsidiaryId, "workforce:read");
       expect(read.allowed).toBe(true);
       expect(read.groupRead).toBe(true);
-      const write = await decideFbosAccess(db, ownerActor(), otherSubsidiaryId, "workforce:manage");
+      const write = await decideFbosAccess(db, groupReaderActor(), otherSubsidiaryId, "workforce:manage");
       expect(write.allowed).toBe(false);
     });
 
     it("requires an active holding membership before a group read grant", async () => {
       const stranger = await createUser("Stranger");
-      await expect(fbosGroupAccessService(db).grant(stranger, ownerId)).rejects.toThrow(/membership/i);
+      await expect(
+        fbosGroupAccessService(db).grant(holdingId, stranger, ownerId),
+      ).rejects.toThrow(/membership/i);
+    });
+
+    it("refuses group read grants on a company that is not a holding company", async () => {
+      await expect(
+        fbosGroupAccessService(db).grant(subsidiaryId, groupReaderId, ownerId),
+      ).rejects.toThrow(/holding company/i);
     });
   });
 
@@ -388,7 +413,9 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
     });
 
     it("denies a write through group-wide read access and records the read", async () => {
-      const app = appFor(ownerActor());
+      // The audited group:read grant, not holding ownership, is what reaches a
+      // subsidiary this person is not a member of.
+      const app = appFor(groupReaderActor());
       const listed = await request(app).get(`/companies/${otherSubsidiaryId}/employees`).expect(200);
       expect(Array.isArray(listed.body.employees)).toBe(true);
       await request(app)
@@ -436,8 +463,8 @@ const support = externalDatabaseUrl ? { supported: true } : await getEmbeddedPos
     });
 
     it("audits a group-wide company-structure read on the target company", async () => {
-      // ownerActor holds group:read from the authorization test above.
-      const response = await request(appFor(ownerActor())).get("/fbos/company-structure").expect(200);
+      // groupReaderActor holds group:read from the authorization test above.
+      const response = await request(appFor(groupReaderActor())).get("/fbos/company-structure").expect(200);
       const ids = response.body.map((row: { companyId: string }) => row.companyId);
       expect(ids).toContain(otherSubsidiaryId);
       const audits = await db

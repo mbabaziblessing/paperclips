@@ -3,7 +3,7 @@ import type { Db } from "@paperclipai/db";
 import { authUsers, companyMemberships, principalPermissionGrants } from "@paperclipai/db";
 import { canHoldGroupRead } from "@paperclipai/shared";
 import { badRequest, notFound } from "../errors.js";
-import { getHoldingCompanyId } from "./fbos-access.js";
+import { getCompanyEntityKind } from "./fbos-access.js";
 
 export interface GroupReadGrantView {
   id: string;
@@ -20,14 +20,20 @@ export interface GroupReadGrantView {
  * `group:read` permission. It is never a role default and never grants writes.
  */
 export function fbosGroupAccessService(db: Db) {
-  async function requireHoldingCompany(): Promise<string> {
-    const holdingCompanyId = await getHoldingCompanyId(db);
-    if (!holdingCompanyId) throw badRequest("The group holding company has not been set up yet.");
-    return holdingCompanyId;
+  /**
+   * Grants live on a group's holding company, and the caller names the company
+   * it is acting on. Refusing a non-holding company keeps a grant from being
+   * minted on a standalone workspace, where it would reach nothing.
+   */
+  async function requireHoldingCompany(companyId: string): Promise<string> {
+    const entityKind = await getCompanyEntityKind(db, companyId);
+    if (entityKind === null) throw badRequest("This company has no organisation profile yet.");
+    if (entityKind !== "holding") throw badRequest("Group read grants are managed on the holding company.");
+    return companyId;
   }
 
-  async function listGrants(): Promise<GroupReadGrantView[]> {
-    const holdingCompanyId = await requireHoldingCompany();
+  async function listGrants(companyId: string): Promise<GroupReadGrantView[]> {
+    const holdingCompanyId = await requireHoldingCompany(companyId);
     const rows = await db
       .select({
         id: principalPermissionGrants.id,
@@ -57,8 +63,12 @@ export function fbosGroupAccessService(db: Db) {
     }));
   }
 
-  async function grant(userId: string, grantedByUserId: string | null): Promise<{ id: string; created: boolean }> {
-    const holdingCompanyId = await requireHoldingCompany();
+  async function grant(
+    companyId: string,
+    userId: string,
+    grantedByUserId: string | null,
+  ): Promise<{ id: string; created: boolean }> {
+    const holdingCompanyId = await requireHoldingCompany(companyId);
     const user = await db
       .select({ id: authUsers.id })
       .from(authUsers)
@@ -108,8 +118,8 @@ export function fbosGroupAccessService(db: Db) {
     return { id: rows[0]!.id, created: true };
   }
 
-  async function revoke(userId: string): Promise<void> {
-    const holdingCompanyId = await requireHoldingCompany();
+  async function revoke(companyId: string, userId: string): Promise<void> {
+    const holdingCompanyId = await requireHoldingCompany(companyId);
     const deleted = await db
       .delete(principalPermissionGrants)
       .where(

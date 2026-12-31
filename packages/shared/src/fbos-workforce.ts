@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  COMPANY_BUSINESS_TYPES,
   COMPANY_ENTITY_KINDS,
   DEPARTMENT_KINDS,
   DEPARTMENT_MEMBER_PRINCIPAL_TYPES,
@@ -30,6 +31,8 @@ const optionalText = (max: number) =>
     .optional();
 
 export const companyProfileUpdateSchema = z.object({
+  entityKind: z.enum(COMPANY_ENTITY_KINDS).optional(),
+  businessType: z.enum(COMPANY_BUSINESS_TYPES).nullable().optional(),
   legalName: optionalText(200),
   registrationNumber: optionalText(80),
   country: z.string().trim().length(2).toUpperCase().optional(),
@@ -179,9 +182,10 @@ export function departmentSlugFromName(name: string): string {
 }
 
 /**
- * Validate a company's place in the group hierarchy. The group is one holding
+ * Validate a company's place in the group hierarchy. A group is one holding
  * company with subsidiaries directly beneath it; deeper nesting and cycles are
- * rejected rather than guessed at.
+ * rejected rather than guessed at. A standalone business belongs to no group,
+ * so it carries no parent and is the root of nothing.
  */
 export function companyHierarchyError(input: {
   entityKind: CompanyEntityKind;
@@ -193,6 +197,11 @@ export function companyHierarchyError(input: {
   if (!COMPANY_ENTITY_KINDS.includes(input.entityKind)) return "Unknown company type.";
   if (input.entityKind === "holding") {
     return input.parentCompanyId ? "A holding company cannot have a parent company." : null;
+  }
+  if (input.entityKind === "standalone") {
+    return input.parentCompanyId
+      ? "A standalone business cannot belong to a group; make it a holding company first."
+      : null;
   }
   if (!input.parentCompanyId) return "A subsidiary must belong to a parent company.";
   if (input.parentCompanyId === input.companyId) return "A company cannot be its own parent.";

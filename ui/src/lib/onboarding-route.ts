@@ -193,11 +193,29 @@ export function canJumpToOnboardingStep(params: {
   );
 }
 
+/** The self-serve workspace onboarding page, outside any company prefix. */
+export const WORKSPACE_ONBOARDING_PATH = "/onboarding/workspace";
+
+/**
+ * Whether the path is the workspace onboarding page.
+ *
+ * It is deliberately not part of {@link isOnboardingPath}: that predicate drives
+ * the agent wizard overlay, and the workspace page is an ordinary route that must
+ * not open it.
+ */
+export function isWorkspaceOnboardingPath(pathname: string): boolean {
+  return pathname.replace(/\/+$/, "").toLowerCase() === WORKSPACE_ONBOARDING_PATH;
+}
+
 export function shouldRedirectCompanylessRouteToOnboarding(params: {
   pathname: string;
   hasCompanies: boolean;
 }): boolean {
-  return !params.hasCompanies && !isOnboardingPath(params.pathname);
+  if (params.hasCompanies) return false;
+  if (isOnboardingPath(params.pathname)) return false;
+  // The workspace page is a destination for a companyless person, not a route to
+  // redirect away from: redirecting here would bounce the page onto itself.
+  return !isWorkspaceOnboardingPath(params.pathname);
 }
 
 /**

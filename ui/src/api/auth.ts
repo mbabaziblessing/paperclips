@@ -186,8 +186,34 @@ export const authApi = {
     await authPost("/sign-in/email", input);
   },
 
-  signUpEmail: async (input: { name: string; email: string; password: string }) => {
+  signUpEmail: async (input: {
+    name: string;
+    email: string;
+    password: string;
+    termsVersion?: string;
+    privacyVersion?: string;
+  }) => {
     await authPost("/sign-up/email", input);
+  },
+
+  /**
+   * Ask for a password-reset link. The caller must show the same message
+   * whether or not the address exists, so this deliberately swallows a failure
+   * and reports nothing about the account.
+   */
+  requestPasswordReset: async (email: string) => {
+    try {
+      await authPost("/request-password-reset", {
+        email,
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+    } catch {
+      // Never reveal whether the address is registered.
+    }
+  },
+
+  resetPassword: async (input: { token: string; newPassword: string }) => {
+    await authPost("/reset-password", input);
   },
 
   getProfile: async (): Promise<CurrentUserProfile> => {

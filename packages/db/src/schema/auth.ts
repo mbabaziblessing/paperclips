@@ -6,6 +6,14 @@ export const authUsers = pgTable("user", {
   email: text("email").notNull(),
   emailVerified: boolean("email_verified").notNull().default(false),
   image: text("image"),
+  /**
+   * Consent captured at sign-up: which version of the terms and privacy policy
+   * the person accepted, and when. The documents are placeholders pending legal
+   * review; bump the versions when their text changes.
+   */
+  termsVersion: text("terms_version"),
+  privacyVersion: text("privacy_version"),
+  termsAcceptedAt: timestamp("terms_accepted_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
 });

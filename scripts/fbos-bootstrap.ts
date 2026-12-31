@@ -6,9 +6,15 @@
  * before inserting, so a second run creates nothing.
  *
  * Usage:
- *   pnpm fbos:bootstrap            # apply
- *   pnpm fbos:bootstrap --dry-run  # print the plan only
+ *   pnpm fbos:bootstrap                          # apply
+ *   pnpm fbos:bootstrap --dry-run                # print the plan only
  *   pnpm fbos:bootstrap --founder <userId>
+ *   pnpm fbos:bootstrap --founder <id> --grant-instance-admin
+ *
+ * The bootstrap recognises the companies it created by the marker stored in
+ * `company_profiles.bootstrap_key`, never by name, so a customer company that
+ * shares a seeded name is left alone. Instance administration is granted only in
+ * local_trusted mode or with the explicit `--grant-instance-admin` flag.
  */
 import { createDb } from "../packages/db/src/index.js";
 import { loadConfig } from "../server/src/config.js";
@@ -33,6 +39,7 @@ async function main() {
     founderUserId: parseFlag("--founder") ?? undefined,
     deploymentMode: config.deploymentMode,
     dryRun: process.argv.includes("--dry-run"),
+    grantInstanceAdmin: process.argv.includes("--grant-instance-admin"),
   });
 
   console.log(summary.dryRun ? "FBOS bootstrap plan (dry run):" : "FBOS bootstrap complete:");
@@ -50,7 +57,7 @@ async function main() {
       `memberships +${summary.membershipsCreated} ` +
       `instance_admin=${
         summary.instanceAdminSkipped
-          ? "skipped (authenticated deployment)"
+          ? "skipped (authenticated deployment; pass --grant-instance-admin to grant it)"
           : summary.instanceAdminEnsured
             ? "granted"
             : "already granted"

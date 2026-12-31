@@ -15,8 +15,8 @@ export type IssuePrefixWriteDb = Pick<Db | DbTransaction, "update">;
 export const ISSUE_PREFIX_FALLBACK = "CMP";
 
 /**
- * Upper bound on suffix attempts. The suffix is a run of "A" characters, so
- * the loop is bounded to keep a pathological data set from spinning forever.
+ * Upper bound on suffix attempts. The suffix is a number, so the loop is
+ * bounded to keep a pathological data set from spinning forever.
  */
 export const MAX_ISSUE_PREFIX_ATTEMPTS = 10_000;
 
@@ -32,10 +32,15 @@ export function deriveIssuePrefixBase(name: string) {
   return normalized.slice(0, 3) || ISSUE_PREFIX_FALLBACK;
 }
 
-/** Disambiguating suffix for the nth allocation attempt: "", "A", "AA", ... */
+/**
+ * Disambiguating suffix for the nth allocation attempt: "", "2", "3", ...
+ *
+ * A number is unambiguous and stays readable in a URL (`SHO2`), unlike a run of
+ * letters that eventually looks like part of the name.
+ */
 export function issuePrefixSuffixForAttempt(attempt: number) {
   if (attempt <= 1) return "";
-  return "A".repeat(attempt - 1);
+  return String(attempt);
 }
 
 /**

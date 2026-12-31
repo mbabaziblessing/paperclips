@@ -9,6 +9,7 @@ import { clearCloudSignInAttempt } from "@/lib/cloud-sign-in";
 import { tenantSignInReturnPath } from "@/lib/cloudLinks";
 import { queryKeys } from "../lib/queryKeys";
 import { getRememberedInvitePath } from "../lib/invite-memory";
+import { WORKSPACE_ONBOARDING_PATH } from "../lib/onboarding-route";
 import { Button } from "@/components/ui/button";
 import { AsciiArtAnimation } from "@/components/AsciiArtAnimation";
 import { PaperclipLoading } from "@/components/AnimatedPaperclipIcon";
@@ -16,7 +17,16 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { FbosLogo } from "../components/FbosLogo";
 import { QueryErrorState, useQueryView } from "../components/QueryView";
 
-type AuthMode = "sign_in" | "sign_up";
+type AuthMode = "sign_in" | "sign_up" | "forgot_password";
+
+/**
+ * Versions of the placeholder legal documents the sign-up form links to. Bump
+ * both when the text changes; the server stores what the person accepted.
+ *
+ * LAUNCH REQUIREMENT: the documents are placeholders and need legal review.
+ */
+export const TERMS_VERSION = "2026-12-draft";
+export const PRIVACY_VERSION = "2026-12-draft";
 
 export function AuthPage() {
   const queryClient = useQueryClient();
@@ -26,6 +36,8 @@ export function AuthPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const errorId = "auth-error";
 
@@ -48,17 +60,28 @@ export function AuthPage() {
 
   const bootError = healthQuery.error ?? sessionError;
 
+  // A new account on an authenticated instance continues into the self-serve
+  // workspace form; signing in returns to wherever the person was headed.
+  const postAuthPath =
+    mode === "sign_up" && healthQuery.data?.deploymentMode === "authenticated"
+      ? WORKSPACE_ONBOARDING_PATH
+      : nextPath;
+
   const bootRefetching = healthQuery.isFetching || sessionQuery.isFetching;
 
   useEffect(() => {
     if (session) {
       clearCloudSignInAttempt();
-      navigate(nextPath, { replace: true });
+      navigate(postAuthPath, { replace: true });
     }
-  }, [session, navigate, nextPath]);
+  }, [session, navigate, postAuthPath]);
 
   const mutation = useMutation({
     mutationFn: async () => {
+      if (mode === "forgot_password") {
+        await authApi.requestPasswordReset(email.trim());
+        return;
+      }
       if (mode === "sign_in") {
         await authApi.signInEmail({ email: email.trim(), password });
         return;
@@ -67,10 +90,16 @@ export function AuthPage() {
         name: name.trim(),
         email: email.trim(),
         password,
+        termsVersion: TERMS_VERSION,
+        privacyVersion: PRIVACY_VERSION,
       });
     },
     onSuccess: async () => {
       setError(null);
+      if (mode === "forgot_password") {
+        setResetSent(true);
+        return;
+      }
       await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session });
       await queryClient.invalidateQueries({ queryKey: queryKeys.health });
       // Reset rather than invalidate: the `["companies"]` entry is shared app-wide and
@@ -78,17 +107,27 @@ export function AuthPage() {
       // readable (and any fetch for that session in flight) until the refetch lands.
       // Sign-in can change accounts, so drop the list outright.
       await queryClient.resetQueries({ queryKey: queryKeys.companies.all });
-      navigate(nextPath, { replace: true });
+      navigate(postAuthPath, { replace: true });
     },
     onError: (err) => {
-      setError(describeError(err).body);
+      const body = describeError(err).body;
+      // Do not confirm whether an address is already registered: the server's
+      // duplicate-account error is reported as a generic failure.
+      if (mode === "sign_up" && /already exists|user_already_exists/i.test(body)) {
+        setError("We couldn't create an account with those details. Try signing in or resetting your password.");
+        return;
+      }
+      setError(body);
     },
   });
 
   const canSubmit =
-    email.trim().length > 0 &&
-    password.trim().length > 0 &&
-    (mode === "sign_in" || (name.trim().length > 0 && password.trim().length >= 8));
+    mode === "forgot_password"
+      ? email.trim().length > 0
+      : email.trim().length > 0 &&
+        password.trim().length > 0 &&
+        (mode === "sign_in" ||
+          (name.trim().length > 0 && password.trim().length >= 8 && acceptedTerms));
 
   if (healthQuery.isLoading || isSessionLoading || session) {
     return (
@@ -131,12 +170,18 @@ export function AuthPage() {
           </div>
 
           <h1 className="text-xl font-semibold">
-            {mode === "sign_in" ? "Sign in to FBOS" : "Create your FBOS account"}
+            {mode === "sign_in"
+              ? "Sign in to FBOS"
+              : mode === "sign_up"
+                ? "Create your FBOS account"
+                : "Reset your password"}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {mode === "sign_in"
               ? "Use your email and password to access this instance."
-              : "Create an account for this instance. Email confirmation is not required in v1."}
+              : mode === "sign_up"
+                ? "Create an account for this instance, then set up your business workspace."
+                : "Enter your email address and we will send a reset link if an account exists."}
           </p>
 
           <form
@@ -188,6 +233,7 @@ export function AuthPage() {
                 autoFocus={mode === "sign_in"}
               />
             </div>
+            {mode !== "forgot_password" && (
             <div>
               <label htmlFor="password" className="text-xs text-muted-foreground mb-1 block">Password</label>
               <input
@@ -204,6 +250,59 @@ export function AuthPage() {
                 aria-describedby={error ? errorId : undefined}
               />
             </div>
+            )}
+            {mode === "sign_in" && (
+              <div className="text-right">
+                <button
+                  type="button"
+                  className="text-xs text-muted-foreground underline underline-offset-2"
+                  onClick={() => {
+                    setError(null);
+                    setResetSent(false);
+                    setMode("forgot_password");
+                  }}
+                >
+                  Forgot password?
+                </button>
+              </div>
+            )}
+            {mode === "sign_up" && (
+              <label className="flex items-start gap-2 text-xs text-muted-foreground">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={acceptedTerms}
+                  onChange={(event) => setAcceptedTerms(event.target.checked)}
+                  required
+                />
+                <span>
+                  I accept the{" "}
+                  <a
+                    className="text-foreground underline underline-offset-2"
+                    href="/legal/terms"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    terms of service
+                  </a>{" "}
+                  and{" "}
+                  <a
+                    className="text-foreground underline underline-offset-2"
+                    href="/legal/privacy"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    privacy policy
+                  </a>
+                  .
+                </span>
+              </label>
+            )}
+            {resetSent && (
+              <p role="status" className="text-xs text-muted-foreground">
+                If an account exists for that address, a reset link is on its way. Check your inbox.
+              </p>
+            )}
             {error && (
               <p id={errorId} role="alert" className="text-xs text-destructive">
                 {error}
@@ -219,7 +318,9 @@ export function AuthPage() {
                 ? "Working…"
                 : mode === "sign_in"
                   ? "Sign In"
-                  : "Create Account"}
+                  : mode === "sign_up"
+                    ? "Create Account"
+                    : "Send reset link"}
             </Button>
           </form>
 
